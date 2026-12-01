@@ -4,7 +4,7 @@ const route=()=>String(location.hash||'').split('?')[0].replace(/^#/,'');
 async function load(name){
   if(loaded.has(name))return;
   loaded.add(name);
-  try{await import(`./${name}.js?v=20261019-meta2-flow1`)}catch(err){loaded.delete(name);console.warn(`CRJ Meta 2: falha ao carregar ${name}`,err)}
+  try{await import(`./${name}.js?v=20261201-booking-profile2`)}catch(err){loaded.delete(name);console.warn(`CRJ Meta 2: falha ao carregar ${name}`,err)}
 }
 function sync(){
   const r=route();

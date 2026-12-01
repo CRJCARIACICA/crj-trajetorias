@@ -1,5 +1,5 @@
-import './attendance_export_fix.js?v=20261008-4';
-import './meta2_flow_bootstrap.js?v=20261019-meta2-flow1';
+import './attendance_export_fix.js?v=20261201-sign2';
+import './meta2_flow_bootstrap.js?v=20261201-booking-profile2';
 
 export const CONFIG = {
   appName: 'CRJ Trajetórias',

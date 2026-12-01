@@ -148,36 +148,15 @@ function showPinForm(state,prefix=''){
   });
 }
 function signatureBlock(){
-  return '<div class="field"><label>Assinatura manuscrita</label><canvas class="signature-pad public-signature" data-signature></canvas><div class="actions"><button type="button" class="btn ghost" data-clear-signature>Limpar assinatura</button></div></div>';
+  return '<div class="field"><label>Assinatura digitada</label><p>Digite seu nome para gerar a assinatura.</p><input class="input" data-signed-name autocomplete="name" placeholder="Seu nome completo" required><canvas width="700" height="180" class="signature-pad public-signature" data-signature aria-label="Prévia da assinatura digitada"></canvas><label><input type="checkbox" data-signed-confirm required> Confirmo minha assinatura digitada para este registro.</label></div>';
 }
 function bindSignature(form){
-  const canvas=form?.querySelector('[data-signature]');
-  if(!canvas)return()=>null;
-  let moved=false,g=null,ratio=1;
-  try{
-    ratio=Math.max(window.devicePixelRatio||1,1);
-    const rect=canvas.getBoundingClientRect();
-    canvas.width=Math.max(600,Math.round((rect.width||600)*ratio));
-    canvas.height=Math.round(180*ratio);
-    g=canvas.getContext('2d');
-    if(!g)throw new Error('Canvas indisponível');
-    g.scale(ratio,ratio);
-    g.lineWidth=2;g.lineCap='round';g.strokeStyle='#17201e';
-    let drawing=false;
-    const point=e=>{const r=canvas.getBoundingClientRect();return{x:(e.clientX-r.left),y:(e.clientY-r.top)}};
-    canvas.addEventListener('pointerdown',e=>{drawing=true;moved=true;const p=point(e);g.beginPath();g.moveTo(p.x,p.y);try{canvas.setPointerCapture?.(e.pointerId)}catch{}});
-    canvas.addEventListener('pointermove',e=>{if(!drawing)return;const p=point(e);g.lineTo(p.x,p.y);g.stroke()});
-    canvas.addEventListener('pointerup',()=>drawing=false);
-    canvas.addEventListener('pointercancel',()=>drawing=false);
-    form.querySelector('[data-clear-signature]')?.addEventListener('click',()=>{g.clearRect(0,0,canvas.width/ratio,canvas.height/ratio);moved=false});
-  }catch(err){
-    console.error('Falha ao iniciar assinatura:',err);
-    form?.insertAdjacentHTML('afterbegin',notice('danger','Assinatura indisponível','Recarregue a página para tentar novamente.'));
-  }
-  return()=>{
-    if(!moved||!g)return null;
-    try{return canvas.toDataURL('image/png')}catch{return null}
-  };
+  const canvas=form?.querySelector('[data-signature]'),input=form?.querySelector('[data-signed-name]'),confirm=form?.querySelector('[data-signed-confirm]');
+  if(!canvas||!input||!confirm)return()=>null;
+  const g=canvas.getContext('2d');if(!g)return()=>null;
+  const draw=()=>{g.clearRect(0,0,canvas.width,canvas.height);g.font='italic 52px cursive';g.fillStyle='#17201e';g.textBaseline='middle';g.fillText(input.value.trim(),20,90,660);g.font='16px sans-serif';g.fillText('Assinatura digitada',20,155)};
+  const fullName=form?.querySelector?.('[name=full_name]');if(fullName){let edited=false;input.addEventListener('input',()=>{edited=true});const sync=()=>{if(!edited){input.value=fullName.value;draw()}};fullName.addEventListener('input',sync);sync()}input.addEventListener('input',draw);draw();
+  return()=>{draw();return input.value.trim().length>=3&&confirm.checked?canvas.toDataURL('image/png'):null};
 }
 async function rpcWithTimeout(name,args,ms=20000){
   let timer;
@@ -207,7 +186,7 @@ function showEnrollmentForm(state,prefix=''){
   const form=app.querySelector('#enroll-existing-form'),getSignature=reuse?(()=>null):bindSignature(form);
   form.addEventListener('submit',async e=>{
     e.preventDefault();const sig=getSignature();
-    if(!reuse&&!sig){form.insertAdjacentHTML('afterbegin',notice('danger','Assinatura obrigatória','Assine no quadro antes de continuar.'));return}
+    if(!reuse&&!sig){form.insertAdjacentHTML('afterbegin',notice('danger','Assinatura obrigatória','Digite seu nome e confirme a assinatura antes de continuar.'));return}
     const btn=form.querySelector('button[type="submit"]');btn.disabled=true;btn.textContent='Registrando...';
     const fd=new FormData(form);
     const rpc=rpcName('workshop_checkin_enroll_existing','cfdh_checkin_enroll_existing');
@@ -235,7 +214,7 @@ function showExistingInitialStartForm(state,prefix=''){
   const form=app.querySelector('#existing-cfdh-initial-form'),getSignature=reuse?(()=>null):bindSignature(form);
   form.addEventListener('submit',async e=>{
     e.preventDefault();const sig=getSignature();
-    if(!reuse&&!sig){form.insertAdjacentHTML('afterbegin',notice('danger','Assinatura obrigatória','Assine no quadro antes de continuar.'));return}
+    if(!reuse&&!sig){form.insertAdjacentHTML('afterbegin',notice('danger','Assinatura obrigatória','Digite seu nome e confirme a assinatura antes de continuar.'));return}
     const fd=new FormData(form),btn=form.querySelector('button[type="submit"]');btn.disabled=true;btn.textContent='Registrando...';
     const {data,error}=await db.rpc('cfdh_checkin_start_initial_existing',{
       p_token:token,p_youth_id:state.candidate_id,
@@ -264,7 +243,7 @@ function showProvisionalForm(prefill={}){
     status.innerHTML='';
     if(!form.reportValidity())return;
     const sig=getSignature();
-    if(!sig){status.innerHTML=notice('danger','Assinatura obrigatória','Assine no quadro antes de continuar.');return}
+    if(!sig){status.innerHTML=notice('danger','Assinatura obrigatória','Digite seu nome e confirme a assinatura antes de continuar.');return}
     const fd=new FormData(form);
     btn.disabled=true;btn.textContent='Salvando cadastro e presença...';
     status.innerHTML=notice('info','Registrando',cfdhMode?'Estamos salvando o Formulário Inicial parcial, a inscrição no CFDH e a presença desta ação.':'Estamos salvando o Formulário Inicial parcial, a inscrição e a presença desta aula.');
@@ -307,7 +286,7 @@ function showVisitorForm(prefill={}){
     status.innerHTML='';
     if(!form.reportValidity())return;
     const sig=getSignature();
-    if(!sig){status.innerHTML=notice('danger','Assinatura obrigatória','Assine antes de registrar a participação.');return}
+    if(!sig){status.innerHTML=notice('danger','Assinatura obrigatória','Digite seu nome e confirme a assinatura antes de registrar a participação.');return}
     const fd=new FormData(form);
     btn.disabled=true;btn.textContent='Registrando participação...';
     status.innerHTML=notice('info','Registrando','A participação será incluída imediatamente na lista desta aula.');

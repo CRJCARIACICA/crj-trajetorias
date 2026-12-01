@@ -90,20 +90,23 @@ function confirmIdentity(youthId,row){
   });
 }
 function signatureField(){
-  return `<div class="field"><label>Assinatura manuscrita</label><canvas class="tc-signature" data-tc-signature></canvas><div class="actions"><button type="button" class="btn ghost" data-tc-clear>Limpar assinatura</button></div></div>`;
+  return `<div class="field"><label>Assinatura digitada</label><p>Digite seu nome para gerar a assinatura.</p><input class="input" data-tc-signed-name autocomplete="name" placeholder="Seu nome completo" required><canvas width="700" height="180" class="tc-signature" data-tc-signature aria-label="Prévia da assinatura digitada"></canvas><label><input type="checkbox" data-tc-signed-confirm required> Confirmo minha assinatura digitada para este registro.</label></div>`;
 }
 function bindSignature(root){
-  const canvas=root.querySelector('[data-tc-signature]');if(!canvas)return()=>null;
-  const ratio=Math.max(window.devicePixelRatio||1,1),rect=canvas.getBoundingClientRect();
-  canvas.width=Math.max(600,Math.round((rect.width||600)*ratio));canvas.height=Math.round(180*ratio);
-  const g=canvas.getContext('2d');g.scale(ratio,ratio);g.lineWidth=2;g.lineCap='round';g.strokeStyle='#17201e';
-  let drawing=false,moved=false;
-  const point=e=>{const r=canvas.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}};
-  canvas.addEventListener('pointerdown',e=>{drawing=true;moved=true;const p=point(e);g.beginPath();g.moveTo(p.x,p.y);try{canvas.setPointerCapture(e.pointerId)}catch{}});
-  canvas.addEventListener('pointermove',e=>{if(!drawing)return;const p=point(e);g.lineTo(p.x,p.y);g.stroke()});
-  canvas.addEventListener('pointerup',()=>drawing=false);canvas.addEventListener('pointercancel',()=>drawing=false);
-  root.querySelector('[data-tc-clear]')?.addEventListener('click',()=>{g.clearRect(0,0,canvas.width/ratio,canvas.height/ratio);moved=false});
-  return()=>moved?canvas.toDataURL('image/png'):null;
+  const canvas=root.querySelector('[data-tc-signature]'),input=root.querySelector('[data-tc-signed-name]'),confirm=root.querySelector('[data-tc-signed-confirm]');
+  if(!canvas||!input||!confirm)return()=>null;
+  const g=canvas.getContext('2d');if(!g)return()=>null;
+  const draw=()=>{g.clearRect(0,0,canvas.width,canvas.height);g.font='italic 52px cursive';g.fillStyle='#17201e';g.textBaseline='middle';g.fillText(input.value.trim(),20,90,660);g.font='16px sans-serif';g.fillText('Assinatura digitada',20,155)};
+  const fullName=root?.querySelector?.('[name=full_name]');if(fullName){let edited=false;input.addEventListener('input',()=>{edited=true});const sync=()=>{if(!edited){input.value=fullName.value;draw()}};fullName.addEventListener('input',sync);sync()}input.addEventListener('input',draw);draw();
+  return()=>{draw();return input.value.trim().length>=3&&confirm.checked?canvas.toDataURL('image/png'):null};
+}
+function bindOptionalFields(form){
+  for(const name of ['cpf','phone','email','neighborhood']){
+    const input=form.elements[name];if(!input)continue;
+    const label=document.createElement('label'),box=document.createElement('input');box.type='checkbox';
+    label.style.cssText='display:flex;gap:6px;align-items:center;margin-top:6px;font-size:14px';label.append(box,document.createTextNode('Não sei ou não tenho'));input.parentElement.append(label);
+    const required=input.required;let previous='';box.addEventListener('change',()=>{if(box.checked){previous=input.value;input.value='';input.disabled=true;input.required=false}else{input.disabled=false;input.required=required;input.value=previous}});
+  }
 }
 function completeProfileScreen(state){
   const missing=new Set(state.missing_fields||[]),fields=[];
@@ -114,12 +117,12 @@ function completeProfileScreen(state){
   if(missing.has('neighborhood'))fields.push('<div class="field"><label>Bairro</label><input class="input" name="neighborhood" required></div>');
   const needsSig=missing.has('signature')||!state.has_signature;
   shell('Completar dados necessários',`<div class="notice warn"><b>Cadastro com pendências para esta presença</b><br>Preencha apenas os dados básicos que ainda faltam. O Formulário Inicial poderá ser completado depois.</div><div class="selected-person"><b>${esc(state.full_name)}</b></div><form id="tc-complete" class="stack">${fields.join('')}${needsSig?signatureField():''}<button class="btn primary">Salvar e registrar presença</button></form>`,'4');
-  const form=app.querySelector('#tc-complete'),getSig=bindSignature(form);
+  const form=app.querySelector('#tc-complete'),getSig=bindSignature(form);bindOptionalFields(form);
   form.addEventListener('submit',async e=>{
     e.preventDefault();const btn=e.target.querySelector('button');btn.disabled=true;btn.textContent='Salvando...';
     try{
       const fd=new FormData(e.target),payload={};for(const [k,v] of fd.entries())payload[k]=String(v||'').trim();const sig=getSig();
-      if(needsSig&&!sig)throw new Error('Faça a assinatura antes de continuar.');
+      if(needsSig&&!sig)throw new Error('Digite seu nome e confirme a assinatura antes de continuar.');
       const updated=await rpc('technical_checkin_complete_profile',{p_token:token,p_claim_token:state.claim_token,p_payload:payload,p_signature_data:sig});
       await markPresence(updated.claim_token||state.claim_token,null,updated.full_name||state.full_name);
     }catch(err){btn.disabled=false;btn.textContent='Salvar e registrar presença';e.target.querySelector('.notice.danger')?.remove();e.target.insertAdjacentHTML('afterbegin',notice('danger','Não foi possível concluir',err.message||String(err)))}
@@ -135,11 +138,11 @@ async function markPresence(claimToken,signatureData,fullName){
 }
 function firstTimeScreen(){
   shell('Primeiro cadastro',`<div class="notice info"><b>Formulário Inicial provisório</b><br>Este cadastro entra na trajetória do CRJ e poderá ser completado posteriormente. A presença será registrada com o nome completo.</div><form id="tc-first" class="stack"><div class="field"><label>Nome completo</label><input class="input" name="full_name" autocomplete="name" required></div><div class="form-grid"><div class="field"><label>Data de nascimento</label><input class="input" type="date" name="birth_date" required></div><div class="field"><label>CPF</label><input class="input" name="cpf" inputmode="numeric"></div></div><div class="form-grid"><div class="field"><label>Telefone</label><input class="input" name="phone" inputmode="tel"></div><div class="field"><label>E-mail</label><input class="input" name="email" type="email"></div></div><div class="field"><label>Bairro</label><input class="input" name="neighborhood"></div>${signatureField()}<button class="btn primary">Cadastrar e registrar presença</button></form>`,'3');
-  const form=app.querySelector('#tc-first'),getSig=bindSignature(form);
+  const form=app.querySelector('#tc-first'),getSig=bindSignature(form);bindOptionalFields(form);
   form.addEventListener('submit',async e=>{
     e.preventDefault();const btn=e.target.querySelector('button');btn.disabled=true;btn.textContent='Cadastrando...';
     try{
-      const fd=new FormData(e.target),payload={};for(const [k,v] of fd.entries())payload[k]=String(v||'').trim();const sig=getSig();if(!sig)throw new Error('Faça a assinatura antes de continuar.');
+      const fd=new FormData(e.target),payload={};for(const [k,v] of fd.entries())payload[k]=String(v||'').trim();const sig=getSig();if(!sig)throw new Error('Digite seu nome e confirme a assinatura antes de continuar.');
       const data=await rpc('technical_checkin_register_first_time',{p_token:token,p_payload:payload,p_signature_data:sig});
       await markPresence(data.claim_token,null,data.full_name||payload.full_name);
     }catch(err){btn.disabled=false;btn.textContent='Cadastrar e registrar presença';e.target.querySelector('.notice.danger')?.remove();e.target.insertAdjacentHTML('afterbegin',notice('danger','Não foi possível cadastrar',err.message||String(err)))}

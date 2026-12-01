@@ -15,15 +15,21 @@ function toast(text,type='success'){
 async function rpc(name,args={}){const c=client();if(!c)throw new Error('Banco ainda não conectado.');const {data,error}=await c.rpc(name,args);if(error)throw error;return data}
 
 function selectedBox(form){return form.querySelector('[data-meta2-booking-selected]')}
-function setSelected(form,y){
-  form.dataset.meta2YouthId=y?.id||'';
+async function setSelected(form,y){
+  const selection=String((Number(form.dataset.selectionSeq)||0)+1);form.dataset.selectionSeq=selection;
+  form.dataset.meta2YouthId='';
   const box=selectedBox(form);
-  if(!y){box.innerHTML='<span class="ac-muted">Nenhum cadastro selecionado. Se o jovem ainda não existir, o sistema criará o Formulário Inicial provisório ao salvar.</span>';return}
+  if(!y){delete form.dataset.selectionLoading;for(const n of ['requester_name','requester_birth_date','requester_cpf','requester_contact','requester_email','requester_neighborhood','requester_address'])if(form.elements[n])form.elements[n].value='';box.innerHTML='<span class="ac-muted">Nenhum cadastro selecionado. Se o jovem ainda não existir, o sistema criará o Formulário Inicial provisório ao salvar.</span>';return}
+  box.textContent='Carregando cadastro...';form.dataset.selectionLoading='1';
+  try{y={...y,...await rpc('access_booking_youth_profile',{p_youth_id:y.id})}}catch(err){if(form.dataset.selectionSeq===selection){delete form.dataset.selectionLoading;box.textContent='Não foi possível carregar o cadastro: '+(err.message||String(err))}return}
+  if(!form.isConnected||form.dataset.selectionSeq!==selection)return;
+  delete form.dataset.selectionLoading;form.dataset.meta2YouthId=y.id;
   box.innerHTML=`<b>${esc(y.display_name||y.full_name)}</b><br><small>${esc(y.birth_date||'')} · ${esc(y.neighborhood||'')} · CPF final ${esc(y.cpf_last4||'—')}</small> <button type="button" class="btn ghost" data-meta2-clear-youth>Trocar</button>`;
   const name=form.elements.requester_name,birth=form.elements.requester_birth_date,neighborhood=form.elements.requester_neighborhood;
   if(name)name.value=y.full_name||y.display_name||'';
-  if(birth&&y.birth_date)birth.value=String(y.birth_date).slice(0,10);
-  if(neighborhood&&y.neighborhood)neighborhood.value=y.neighborhood;
+  if(birth)birth.value=y.birth_date?String(y.birth_date).slice(0,10):'';
+  if(neighborhood)neighborhood.value=y.neighborhood||'';
+  for(const [key,value] of Object.entries({requester_cpf:y.cpf,requester_contact:y.phone,requester_email:y.email,requester_address:y.street})){if(form.elements[key])form.elements[key].value=value||''}
   box.querySelector('[data-meta2-clear-youth]')?.addEventListener('click',()=>setSelected(form,null));
 }
 
@@ -54,6 +60,7 @@ function enhance(form){
 
   form.addEventListener('submit',async event=>{
     event.preventDefault();event.stopImmediatePropagation();
+    if(form.dataset.selectionLoading){toast('Aguarde o carregamento do cadastro.','danger');return}
     const fd=new FormData(form),start=toIso(fd.get('start_date'),fd.get('start_time')),end=toIso(fd.get('end_date'),fd.get('end_time'));
     if(!start||!end||new Date(end)<=new Date(start)){toast('Confira o período informado.','danger');return}
     if(!fd.get('requester_name')||!fd.get('requester_birth_date')){toast('Informe nome completo e data de nascimento ou selecione um cadastro existente.','danger');return}
@@ -65,8 +72,8 @@ function enhance(form){
     };
     const submit=form.querySelector('[type="submit"]');if(submit){submit.disabled=true;submit.textContent='Salvando...'}
     try{
-      const out=await rpc('access_create_booking_v2',{p_payload:payload});
-      form.innerHTML=`<div class="notice success"><b>Solicitação ${esc(out.request_number)} criada e vinculada ao jovem.</b><br>${out.provisional_created?'O Formulário Inicial provisório foi criado automaticamente.':'Cadastro existente utilizado.'}<br>Este registro já conta como atendimento da M2.1 e alimenta a cobertura da demanda.</div><div class="ac-actions" style="margin-top:12px"><button class="btn primary" type="button" data-meta2-booking-finish>Concluir</button><button class="btn secondary" type="button" data-meta2-booking-docs>Ir para Documentos</button></div>`;
+      const out=await rpc('access_create_booking_profile_sync',{p_payload:payload});
+      form.innerHTML=`<div class="notice success"><b>Solicitação ${esc(out.request_number)} criada e vinculada ao jovem.</b><br>${out.provisional_created?'O Formulário Inicial provisório foi criado automaticamente.':'Cadastro existente utilizado e dados ausentes atualizados.'}<br>Este registro já conta como atendimento da M2.1 e alimenta a cobertura da demanda.</div><div class="ac-actions" style="margin-top:12px"><button class="btn primary" type="button" data-meta2-booking-finish>Concluir</button><button class="btn secondary" type="button" data-meta2-booking-docs>Ir para Documentos</button></div>`;
       form.querySelector('[data-meta2-booking-finish]')?.addEventListener('click',()=>document.querySelector('.ac-modal-bg')?.remove());
       form.querySelector('[data-meta2-booking-docs]')?.addEventListener('click',()=>{document.querySelector('.ac-modal-bg')?.remove();location.hash='controlador-acesso?view=documentos'});
       toast('Agendamento/empréstimo registrado como atendimento');

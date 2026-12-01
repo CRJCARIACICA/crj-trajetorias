@@ -71,26 +71,15 @@ function redactBirthDate(root=document){
 }
 
 function signatureBlock(){
-  return '<div class="field"><label>Assinatura manuscrita</label><canvas class="signature-pad public-signature" data-cpf-free-signature></canvas><div class="actions"><button type="button" class="btn ghost" data-clear-cpf-free-signature>Limpar assinatura</button></div></div>';
+  return '<div class="field"><label>Assinatura digitada</label><p>Digite seu nome para gerar a assinatura.</p><input class="input" data-cpf-free-name autocomplete="name" placeholder="Seu nome completo" required><canvas width="700" height="180" class="signature-pad public-signature" data-cpf-free-signature aria-label="Prévia da assinatura digitada"></canvas><label><input type="checkbox" data-cpf-free-confirm required> Confirmo minha assinatura digitada para este registro.</label></div>';
 }
-
 function bindSignature(form){
-  const canvas=form.querySelector('[data-cpf-free-signature]');
-  if(!canvas)return()=>null;
-  let moved=false,drawing=false,g=null,ratio=Math.max(window.devicePixelRatio||1,1);
-  const rect=canvas.getBoundingClientRect();
-  canvas.width=Math.max(600,Math.round((rect.width||600)*ratio));
-  canvas.height=Math.round(180*ratio);
-  g=canvas.getContext('2d');
-  if(!g)return()=>null;
-  g.scale(ratio,ratio);g.lineWidth=2;g.lineCap='round';g.strokeStyle='#17201e';
-  const point=e=>{const r=canvas.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}};
-  canvas.addEventListener('pointerdown',e=>{drawing=true;moved=true;const p=point(e);g.beginPath();g.moveTo(p.x,p.y);try{canvas.setPointerCapture?.(e.pointerId)}catch{}});
-  canvas.addEventListener('pointermove',e=>{if(!drawing)return;const p=point(e);g.lineTo(p.x,p.y);g.stroke()});
-  canvas.addEventListener('pointerup',()=>drawing=false);
-  canvas.addEventListener('pointercancel',()=>drawing=false);
-  form.querySelector('[data-clear-cpf-free-signature]')?.addEventListener('click',()=>{g.clearRect(0,0,canvas.width/ratio,canvas.height/ratio);moved=false});
-  return()=>moved?canvas.toDataURL('image/png'):null;
+  const canvas=form.querySelector('[data-cpf-free-signature]'),input=form.querySelector('[data-cpf-free-name]'),confirm=form.querySelector('[data-cpf-free-confirm]');
+  if(!canvas||!input||!confirm)return()=>null;
+  const g=canvas.getContext('2d');if(!g)return()=>null;
+  const draw=()=>{g.clearRect(0,0,canvas.width,canvas.height);g.font='italic 52px cursive';g.fillStyle='#17201e';g.textBaseline='middle';g.fillText(input.value.trim(),20,90,660);g.font='16px sans-serif';g.fillText('Assinatura digitada',20,155)};
+  const fullName=form?.querySelector?.('[name=full_name]');if(fullName){let edited=false;input.addEventListener('input',()=>{edited=true});const sync=()=>{if(!edited){input.value=fullName.value;draw()}};fullName.addEventListener('input',sync);sync()}input.addEventListener('input',draw);draw();
+  return()=>{draw();return input.value.trim().length>=3&&confirm.checked?canvas.toDataURL('image/png'):null};
 }
 
 function showNoCpfRegistration(){
@@ -117,7 +106,7 @@ function showNoCpfRegistration(){
     const status=form.querySelector('[data-cpf-free-status]');status.innerHTML='';
     if(!form.reportValidity())return;
     const signature=getSignature();
-    if(!signature){status.innerHTML=notice('danger','Assinatura obrigatória','Assine no quadro antes de continuar.');return}
+    if(!signature){status.innerHTML=notice('danger','Assinatura obrigatória','Digite seu nome e confirme a assinatura antes de continuar.');return}
     const fd=new FormData(form),btn=form.querySelector('button[type="submit"]');
     btn.disabled=true;btn.textContent='Registrando...';
     try{
