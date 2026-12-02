@@ -22,104 +22,62 @@ const metrics = {
   free:['Participações em uso livre','Recepção · entradas nas listas diárias de uso livre.']
 };
 
-async function pages(build){
-  const rows=[];
-  for(let offset=0;;offset+=500){
-    const {data,error}=await build().range(offset,offset+499);
-    if(error)throw error;
-    rows.push(...data);
-    if(data.length<500)return rows;
-  }
-}
-const filled=value=>typeof value==='string' && !/^(?:|não|nao|nenhum|não se aplica|não houve encaminhamento|-)$/i.test(value.trim());
-async function load(month,show){
-  const db=monthlyClient(),start=month+'-01';
-  const [year,number]=month.split('-').map(Number);
-  const end=new Date(Date.UTC(year,number,1)).toISOString().slice(0,10);
-  const dated=(table,fields,date,filter=q=>q)=>pages(()=>filter(db.from(table).select(fields).gte(date,start).lt(date,end)).order('id'));
-  async function group(keys,count){
-    try{const values=await count();keys.forEach(k=>show(k,values[k]));}
-    catch{keys.forEach(k=>show(k,'Fonte indisponível'));}
-  }
-  await Promise.all([
-    group(['workshops','lab'],async()=>{
-      const [settings,regular,guests]=await Promise.all([
-        db.rpc('list_workshops_for_month',{p_month:start}),
-        dated('attendance','id,workshop_id,session_id,attendance_date,youth_id','attendance_date',q=>q.eq('present',true)),
-        dated('workshop_guest_participations','id,workshop_id,session_id,participation_date,provisional_person_id,provisional_people(linked_youth_id)','participation_date')
-      ]);
-      if(settings.error)throw settings.error;
-      const active=new Map(settings.data.filter(w=>w.active).map(w=>[w.id,w]));
-      const all=new Set(),lab=new Set();
-      for(const r of [...regular,...guests]){
-        const w=active.get(r.workshop_id);if(!w)continue;
-        const person=r.youth_id||r.provisional_people?.linked_youth_id||r.provisional_person_id;
-        const key=[w.id,r.session_id||r.attendance_date||r.participation_date,person].join('/');
-        all.add(key);if(w.is_labpoca||w.location_type==='LABPoca')lab.add(key);
-      }
-      return {workshops:all.size,lab:lab.size};
-    }),
-    group(['shows','external'],async()=>{
-      const rows=await dated('educator_records','record_type,participants_count,youth_id','record_date',q=>q.in('record_type',['mostra','atividade_externa','passeio_visita']));
-      const count=records=>records.some(r=>r.participants_count==null&&!r.youth_id)?'Público incompleto':records.reduce((n,r)=>n+(Number(r.participants_count)||Number(Boolean(r.youth_id))),0);
-      const official=await dated('professional_showcases','participants_count','scheduled_date',q=>q.eq('status','realizada'));
-      const reported=count(rows.filter(r=>r.record_type==='mostra'));
-      const semester=count(official);
-      return {shows:semester&&reported?semester+' (semestral) · '+reported+' (educadores)':semester||reported,external:count(rows.filter(r=>r.record_type!=='mostra'))};
-    }),
-    group(['ptrampo','pvida'],async()=>{
-      const rows=await dated('technical_service_records','program_type,technical_service_youth(youth_id)','service_date',q=>q.eq('status','realizado').in('program_type',['ptrampo','pvida']));
-      const counts={ptrampo:0,pvida:0};
-      for(const r of rows)counts[r.program_type]+=new Set(r.technical_service_youth.map(y=>y.youth_id).filter(Boolean)).size;
-      return counts;
-    }),
-    group(['cfdh'],async()=>({cfdh:(await dated('cfdh_attendance','id','attendance_date',q=>q.eq('present',true))).length})),
-    group(['free'],async()=>({free:(await dated('access_presence_records','id,access_daily_lists!inner(list_date)','access_daily_lists.list_date')).length})),
-    group(['benefits'],async()=>{
-      const rows=await dated('indicator_events','source_id,youth_id','event_date',q=>q.eq('source_type','benefits').not('youth_id','is',null));
-      return {benefits:new Set(rows.map(r=>r.source_id+'/'+r.youth_id)).size};
-    }),
-    group(['job','internship','mei','social','education','health','other','measure','former'],async()=>{
-      const selected=['mse_status','work_referrals','external_social','external_health','external_education','external_culture','external_other','education_referrals','first_referrals','referrals','first_actions','_service_date'];
-      const fields='id,youth_id,source_id,submitted_at,'+selected.map(k=>k+':payload->'+k).join(',');
-      const rows=await pages(()=>db.from('methodology_form_submissions').select(fields)
-        .in('form_slug',['acompanhamento','ptrampo','pvida','outras-demandas']).is('deleted_at',null).or('record_state.is.null,record_state.neq.draft')
-        .or('and(payload->>_service_date.gte.'+start+',payload->>_service_date.lt.'+end+'),and(payload->>_service_date.is.null,submitted_at.gte.'+start+'T03:00:00Z,submitted_at.lt.'+end+'T03:00:00Z)')
-        .order('submitted_at').order('id'));
-      const dests=Object.fromEntries(['job','internship','mei','social','education','health','other'].map(k=>[k,new Set()]));
-      const status=new Map();
-      rows.sort((a,b)=>String(a._service_date||a.submitted_at.slice(0,10)).localeCompare(String(b._service_date||b.submitted_at.slice(0,10))));
-      for(const r of rows){
-        const key=(r.source_id||r.id)+'/'+r.youth_id;
-        const mark=(k,ok)=>{if(ok)dests[k].add(key);};
-        const network=[...(r.first_referrals||[]),...(r.referrals||[])];
-        for(const [k,v] of [['job','Emprego'],['internship','Estágio'],['mei','MEI']])mark(k,r.work_referrals?.includes(v));
-        mark('social',filled(r.external_social)||network.includes('Assistência Social'));
-        mark('education',filled(r.external_education)||filled(r.education_referrals)||network.includes('Educação')||r.first_actions?.includes('Rede de Ensino (Educação formal)'));
-        mark('health',filled(r.external_health)||network.includes('Saúde'));
-        mark('other',filled(r.external_other)||filled(r.external_culture)||network.some(x=>['Cultura','Outro'].includes(x)));
-        if(r.youth_id&&['Em cumprimento','Egresso','Não se aplica'].includes(r.mse_status))status.set(r.youth_id,r.mse_status);
-      }
-      const counts=Object.fromEntries(Object.entries(dests).map(([k,set])=>[k,set.size]));
-      const observed=[...status.values()];
-      for(const [k,v] of [['measure','Em cumprimento'],['former','Egresso']])counts[k]=observed.length?observed.filter(x=>x===v).length:'Sem situação informada';
-      return counts;
-    })
-  ]);
-}
-class MonthlyIndicators extends HTMLElement{
+metrics.other_activity=['Outras atividades com público registrado','Atendimentos de outras modalidades, ações dos educadores e levantamentos de demanda da articulação.'];
+const sourceNotes={
+  workshops:'Presenças nominais e provisórias em turmas ativas na competência.',
+  shows:'Público de mostras registrado pelos educadores e na Mostra Semestral, mais presenças em ações vinculadas a mostras. Uma pessoa pode participar em várias ações.',
+  ptrampo:'Presenças em execuções do PTrampo, atendimentos técnicos e ações CFDH vinculadas.',
+  pvida:'Presenças em execuções do PVida, atendimentos técnicos e ações CFDH vinculadas.',
+  cfdh:'Listas de presença do CFDH e execuções técnicas vinculadas ao circuito.',
+  external:'Oficinas em local externo, passeios, registros dos educadores e ações técnicas ou CFDH externas.',
+  lab:'Oficinas, ações CFDH, registros avulsos dos educadores e usos iniciados na recepção.',
+  benefits:'Uma participação por concessão registrada. O detalhe também mostra presenças nas ações classificadas conjuntamente como atendimento/benefício.',
+  free:'Uma entrada por registro na lista diária da recepção.'
+};
+const contextMetric={benefits:'benefit_activity',internship:'internship_activity'};
+class MonthlyIndicators extends HTMLElement {
   connectedCallback(){
     const month=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit'}).format(new Date());
-    this.innerHTML='<section class="card"><div class="page-head"><div><h3>Indicadores mensais</h3><p>Totais dos registros disponíveis ao seu perfil.</p></div><label>Competência <input type="month" class="input" required></label></div><div class="grid cards">'+Object.entries(metrics).map(([k,[label,source]])=>'<div class="card"><strong>'+label+'</strong><p data-total="'+k+'" aria-live="polite"></p><small>'+source+'</small></div>').join('')+'</div></section>';
+    const institutional=['coordenacao_geral','monitoramento'].includes(state.user?.role);
+    const scope=institutional?'Consolidado institucional de todas as equipes.':'Registros de todas as equipes visíveis ao seu perfil.';
+    this.innerHTML='<section class="card"><div class="page-head"><div><h3>Indicadores mensais</h3><p>'+scope+' Uma atividade pode contribuir para mais de um indicador.</p></div><label>Competência <input type="month" class="input" required></label></div><div class="grid cards">'+Object.entries(metrics).map(([k,[label,source]])=>'<article class="card" data-metric="'+k+'"><strong>'+label+'</strong><p aria-live="polite"></p><small>'+(sourceNotes[k]||source)+'</small><details><summary>Ver ações e quantidades</summary><div></div></details></article>').join('')+'</div></section>';
     const input=this.querySelector('input');input.value=month;
-    let sequence=0;
-    const refresh=()=>{
-      const token=++sequence;
-      const valid=/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(input.value);
-      const live=apiMode()==='live';
-      const show=(k,v)=>{if(token===sequence&&this.isConnected)this.querySelector('[data-total="'+k+'"]').textContent=v;};
-      for(const k of Object.keys(metrics))show(k,!valid?'Selecione o mês':live?'Carregando…':'Banco desconectado');
-      if(valid&&live)load(input.value,show);
+    let seq=0;
+    const refresh=async()=>{
+      const token=++seq, valid=/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(input.value);
+      const cards=[...this.querySelectorAll('[data-metric]')];
+      for(const card of cards){
+        card.querySelector('details div').replaceChildren();
+        card.querySelector('p').textContent=!valid?'Selecione o mês':apiMode()==='live'?'Carregando…':'Banco desconectado';
+      }
+      if(!valid||apiMode()!=='live')return;
+      try{
+        const rpc=institutional?'dashboard_monthly_institutional':'dashboard_monthly_action_rows';
+        const rows=[];
+        for(let offset=0;;offset+=500){
+          const {data,error}=await monthlyClient().rpc(rpc,{p_month:input.value+'-01'}).order('metric').order('day').order('action').range(offset,offset+499);
+          if(token!==seq||!this.isConnected)return;
+          if(error)throw error;
+          rows.push(...data);if(data.length<500)break;
+        }
+        for(const card of cards){
+          const k=card.dataset.metric,records=rows.filter(r=>r.metric===k);
+          const total=records.reduce((n,r)=>n+Number(r.quantity||0),0);
+          const value=card.querySelector('p');
+          value.textContent=records.some(r=>r.quantity==null)?total+' confirmadas · há público sem quantidade':String(total);
+          if(!records.length&&['measure','former'].includes(k))value.textContent='Sem registro desta situação';
+          const detail=card.querySelector('details div');
+          if(!records.length)detail.textContent='Nenhum registro confirmado nesta competência.';
+          for(const r of [...records,...rows.filter(r=>r.metric===contextMetric[k])]){
+            const line=document.createElement('p');
+            const extra=r.metric!==k?'Participação em ação relacionada · ':'';
+            line.textContent=r.day.split('-').reverse().join('/')+' · '+extra+r.action+' · '+(r.quantity??'Público não informado');
+            detail.append(line);
+          }
+        }
+      }catch{
+        if(token===seq)for(const card of cards)card.querySelector('p').textContent='Fonte indisponível para este perfil';
+      }
     };
     input.onchange=refresh;refresh();
   }
