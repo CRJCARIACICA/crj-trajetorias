@@ -33,6 +33,7 @@
         {key:'government_benefit_which',label:'29. Se sim, qual?',type:'text'},
         {key:'religion',label:'30. Vínculo com práticas religiosas',type:'multiselect',options:['Não','Católica','Espírita','Protestante ou Evangélica','Umbanda ou Candomblé','Outra']},
         {key:'justice_system',label:'31. Já passou pelo sistema de justiça?',type:'select',options:['Sim — medida socioeducativa','Sim — internação provisória','Não']},
+        {key:'mse_status',label:'Situação socioeducativa na data do acompanhamento',type:'select',options:['Não informado','Em cumprimento','Egresso','Não se aplica']},
         {key:'mse_types',label:'32. Se houve MSE, qual medida?',type:'multiselect',options:['Internação','Liberdade Assistida','Prestação de Serviço à Comunidade','Semiliberdade','Advertência','Obrigação de reparar o dano','Não se aplica']},
         {key:'mse_internment_time',label:'33. Tempo de MSE de internação',type:'text'},
         {key:'mse_la_time',label:'34. Tempo de liberdade assistida',type:'text'},

@@ -1,0 +1,128 @@
+import {supabaseClient as monthlyClient} from './api.js?v=20261016-workshop-month1';
+
+{
+const metrics = {
+  workshops:['Oficinas ativas','Oficinas e presenças · uma presença nominal ou provisória por jovem e aula ativa na competência.'],
+  shows:['Participantes em mostras','Mostra Semestral e Educadores · público registrado por fonte. Quando ambas têm público, confira se é a mesma mostra.'],
+  ptrampo:['Participações em PTrampo','Equipe técnica · jovens vinculados a atendimentos realizados de PTrampo.'],
+  pvida:['Participações em PVida','Equipe técnica · jovens vinculados a atendimentos realizados de PVida.'],
+  cfdh:['Participações em CFDH','CFDH · presenças confirmadas nas listas de cada ação, incluindo as integradas às oficinas.'],
+  external:['Participações em atividades externas','Educadores · público de atividades externas e passeios/visitas.'],
+  lab:['Participações em LABPoca','Oficinas · presenças nas turmas LABPoca ou realizadas no espaço.'],
+  benefits:['Participações em benefícios','Metas · registros nominais com origem em benefícios, por concessão e jovem.'],
+  job:['Encaminhamentos para emprego','PTrampo · encaminhamento para emprego assinalado no atendimento.'],
+  internship:['Encaminhamentos para estágio','PTrampo · encaminhamento para estágio assinalado no atendimento.'],
+  mei:['Encaminhamentos para MEI','PTrampo · encaminhamento para MEI assinalado no atendimento.'],
+  social:['Encaminhamentos para assistência social','Acompanhamento, PVida e Outras Demandas · destino de assistência social registrado.'],
+  education:['Encaminhamentos para educação','Equipe técnica · destino de educação ou encaminhamento à rede de ensino no PTrampo.'],
+  health:['Encaminhamentos para saúde','Acompanhamento, PVida e Outras Demandas · destino de saúde registrado.'],
+  other:['Outros encaminhamentos','Equipe técnica · destino externo classificado como cultura ou outro.'],
+  measure:['Jovens em medida socioeducativa','Acompanhamento · jovens cuja última situação informada na competência foi “Em cumprimento”.'],
+  former:['Egressos socioeducativos','Acompanhamento · jovens cuja última situação informada na competência foi “Egresso”.'],
+  free:['Participações em uso livre','Recepção · entradas nas listas diárias de uso livre.']
+};
+
+async function pages(build){
+  const rows=[];
+  for(let offset=0;;offset+=500){
+    const {data,error}=await build().range(offset,offset+499);
+    if(error)throw error;
+    rows.push(...data);
+    if(data.length<500)return rows;
+  }
+}
+const filled=value=>typeof value==='string' && !/^(?:|não|nao|nenhum|não se aplica|não houve encaminhamento|-)$/i.test(value.trim());
+async function load(month,show){
+  const db=monthlyClient(),start=month+'-01';
+  const [year,number]=month.split('-').map(Number);
+  const end=new Date(Date.UTC(year,number,1)).toISOString().slice(0,10);
+  const dated=(table,fields,date,filter=q=>q)=>pages(()=>filter(db.from(table).select(fields).gte(date,start).lt(date,end)).order('id'));
+  async function group(keys,count){
+    try{const values=await count();keys.forEach(k=>show(k,values[k]));}
+    catch{keys.forEach(k=>show(k,'Fonte indisponível'));}
+  }
+  await Promise.all([
+    group(['workshops','lab'],async()=>{
+      const [settings,regular,guests]=await Promise.all([
+        db.rpc('list_workshops_for_month',{p_month:start}),
+        dated('attendance','id,workshop_id,session_id,attendance_date,youth_id','attendance_date',q=>q.eq('present',true)),
+        dated('workshop_guest_participations','id,workshop_id,session_id,participation_date,provisional_person_id,provisional_people(linked_youth_id)','participation_date')
+      ]);
+      if(settings.error)throw settings.error;
+      const active=new Map(settings.data.filter(w=>w.active).map(w=>[w.id,w]));
+      const all=new Set(),lab=new Set();
+      for(const r of [...regular,...guests]){
+        const w=active.get(r.workshop_id);if(!w)continue;
+        const person=r.youth_id||r.provisional_people?.linked_youth_id||r.provisional_person_id;
+        const key=[w.id,r.session_id||r.attendance_date||r.participation_date,person].join('/');
+        all.add(key);if(w.is_labpoca||w.location_type==='LABPoca')lab.add(key);
+      }
+      return {workshops:all.size,lab:lab.size};
+    }),
+    group(['shows','external'],async()=>{
+      const rows=await dated('educator_records','record_type,participants_count,youth_id','record_date',q=>q.in('record_type',['mostra','atividade_externa','passeio_visita']));
+      const count=records=>records.some(r=>r.participants_count==null&&!r.youth_id)?'Público incompleto':records.reduce((n,r)=>n+(Number(r.participants_count)||Number(Boolean(r.youth_id))),0);
+      const official=await dated('professional_showcases','participants_count','scheduled_date',q=>q.eq('status','realizada'));
+      const reported=count(rows.filter(r=>r.record_type==='mostra'));
+      const semester=count(official);
+      return {shows:semester&&reported?semester+' (semestral) · '+reported+' (educadores)':semester||reported,external:count(rows.filter(r=>r.record_type!=='mostra'))};
+    }),
+    group(['ptrampo','pvida'],async()=>{
+      const rows=await dated('technical_service_records','program_type,technical_service_youth(youth_id)','service_date',q=>q.eq('status','realizado').in('program_type',['ptrampo','pvida']));
+      const counts={ptrampo:0,pvida:0};
+      for(const r of rows)counts[r.program_type]+=new Set(r.technical_service_youth.map(y=>y.youth_id).filter(Boolean)).size;
+      return counts;
+    }),
+    group(['cfdh'],async()=>({cfdh:(await dated('cfdh_attendance','id','attendance_date',q=>q.eq('present',true))).length})),
+    group(['free'],async()=>({free:(await dated('access_presence_records','id,access_daily_lists!inner(list_date)','access_daily_lists.list_date')).length})),
+    group(['benefits'],async()=>{
+      const rows=await dated('indicator_events','source_id,youth_id','event_date',q=>q.eq('source_type','benefits').not('youth_id','is',null));
+      return {benefits:new Set(rows.map(r=>r.source_id+'/'+r.youth_id)).size};
+    }),
+    group(['job','internship','mei','social','education','health','other','measure','former'],async()=>{
+      const selected=['mse_status','work_referrals','external_social','external_health','external_education','external_culture','external_other','education_referrals','first_referrals','referrals','first_actions','_service_date'];
+      const fields='id,youth_id,source_id,submitted_at,'+selected.map(k=>k+':payload->'+k).join(',');
+      const rows=await pages(()=>db.from('methodology_form_submissions').select(fields)
+        .in('form_slug',['acompanhamento','ptrampo','pvida','outras-demandas']).is('deleted_at',null).or('record_state.is.null,record_state.neq.draft')
+        .or('and(payload->>_service_date.gte.'+start+',payload->>_service_date.lt.'+end+'),and(payload->>_service_date.is.null,submitted_at.gte.'+start+'T03:00:00Z,submitted_at.lt.'+end+'T03:00:00Z)')
+        .order('submitted_at').order('id'));
+      const dests=Object.fromEntries(['job','internship','mei','social','education','health','other'].map(k=>[k,new Set()]));
+      const status=new Map();
+      rows.sort((a,b)=>String(a._service_date||a.submitted_at.slice(0,10)).localeCompare(String(b._service_date||b.submitted_at.slice(0,10))));
+      for(const r of rows){
+        const key=(r.source_id||r.id)+'/'+r.youth_id;
+        const mark=(k,ok)=>{if(ok)dests[k].add(key);};
+        const network=[...(r.first_referrals||[]),...(r.referrals||[])];
+        for(const [k,v] of [['job','Emprego'],['internship','Estágio'],['mei','MEI']])mark(k,r.work_referrals?.includes(v));
+        mark('social',filled(r.external_social)||network.includes('Assistência Social'));
+        mark('education',filled(r.external_education)||filled(r.education_referrals)||network.includes('Educação')||r.first_actions?.includes('Rede de Ensino (Educação formal)'));
+        mark('health',filled(r.external_health)||network.includes('Saúde'));
+        mark('other',filled(r.external_other)||filled(r.external_culture)||network.some(x=>['Cultura','Outro'].includes(x)));
+        if(r.youth_id&&['Em cumprimento','Egresso','Não se aplica'].includes(r.mse_status))status.set(r.youth_id,r.mse_status);
+      }
+      const counts=Object.fromEntries(Object.entries(dests).map(([k,set])=>[k,set.size]));
+      const observed=[...status.values()];
+      for(const [k,v] of [['measure','Em cumprimento'],['former','Egresso']])counts[k]=observed.length?observed.filter(x=>x===v).length:'Sem situação informada';
+      return counts;
+    })
+  ]);
+}
+class MonthlyIndicators extends HTMLElement{
+  connectedCallback(){
+    const month=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit'}).format(new Date());
+    this.innerHTML='<section class="card"><div class="page-head"><div><h3>Indicadores mensais</h3><p>Totais dos registros disponíveis ao seu perfil.</p></div><label>Competência <input type="month" class="input" required></label></div><div class="grid cards">'+Object.entries(metrics).map(([k,[label,source]])=>'<div class="card"><strong>'+label+'</strong><p data-total="'+k+'" aria-live="polite"></p><small>'+source+'</small></div>').join('')+'</div></section>';
+    const input=this.querySelector('input');input.value=month;
+    let sequence=0;
+    const refresh=()=>{
+      const token=++sequence;
+      const valid=/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(input.value);
+      const live=apiMode()==='live';
+      const show=(k,v)=>{if(token===sequence&&this.isConnected)this.querySelector('[data-total="'+k+'"]').textContent=v;};
+      for(const k of Object.keys(metrics))show(k,!valid?'Selecione o mês':live?'Carregando…':'Banco desconectado');
+      if(valid&&live)load(input.value,show);
+    };
+    input.onchange=refresh;refresh();
+  }
+}
+customElements.define('crj-monthly-indicators',MonthlyIndicators);
+}

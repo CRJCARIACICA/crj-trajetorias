@@ -59,6 +59,7 @@ ano de Possibilidades para a Vida. O sistema complementa o anexo com linha do te
         {key:'monitor_short',label:'Prazos/metas combinadas — curto prazo',type:'textarea'},
         {key:'monitor_medium',label:'Prazos/metas combinadas — médio prazo',type:'textarea'},
         {key:'monitor_long',label:'Prazos/metas combinadas — longo prazo',type:'textarea'},
+        {key:'work_referrals',label:'Encaminhamentos realizados neste atendimento',type:'multiselect',options:['Emprego','Estágio','MEI']},
         {key:'first_actions',label:'Primeiros encaminhamentos realizados',type:'multiselect',options:['Documentação','Cursos profissionalizantes','Rede de Ensino (Educação formal)','Outro']},
         {key:'first_actions_other',label:'Se outro, qual?',type:'text'},
         {key:'employment_status',label:'Situação atual de trabalho',type:'select',options:['Desempregado(a)','Empregado(a)','Trabalho informal','Empreendendo','Estudando / qualificação','Outro']},
