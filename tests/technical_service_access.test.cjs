@@ -11,7 +11,7 @@ const formsSource=fs.readdirSync(path.join(root,'bundle')).filter(x=>/^src__form
 const FORM_MAP=vm.runInNewContext(strip(formsSource)+'\nFORM_MAP;');
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}};
 const settle=async()=>{for(let i=0;i<30;i++)await Promise.resolve()};
-const person={id:'young-1',full_name:'Jovem Teste',preferred_name:'Apelido',neighborhood:'Castelo Branco',cpf:'12345678900',birth_date:'2007-01-01',status:'ativo'};
+const person={id:'young-1',full_name:'Jovem Teste',preferred_name:'Apelido',neighborhood:'Castelo Branco',cpf:'12345678900',birth_date:'2007-01-01',status:'ativo',initial_form_submission_id:'initial-1',initial_form_status:'completo'};
 const profile=(role='assistente_social',active=true)=>({id:'staff-'+role,display_name:'Profissional '+role,role,active});
 
 function setup({role='assistente_social',hash='#jovem/young-1',session}={}){
@@ -39,6 +39,7 @@ function setup({role='assistente_social',hash='#jovem/young-1',session}={}){
     apiMode:()=> 'live',supabaseClient:()=>client,getSession:()=>loadSession(),
     createTechnicalService:async row=>{saved.push(row);return {id:'service-1',...row}},
     createYouth:async payload=>{created.push(payload);return 'young-3'},
+    getYouth:async id=>({core:{...person,id,initial_form_submission_id:'initial-'+id}}),
     importService:async url=>{imports.push(url);load();return {openTechnicalService:context.openTechnicalService}}
   });
   const permission=read('src/permissions.js').match(/export function canRegisterTechnicalService\(profile\)\{[\s\S]*?\n\}/)[0];
@@ -100,35 +101,21 @@ test('Novo atendimento da Área Técnica carrega o mesmo formulário sem depende
   assert(modal(s).querySelector('[data-tsf-selected="young-1"]'));
 });
 
-test('apresenta apenas os três tipos e troca as perguntas conforme o anexo',async()=>{
+test('os três tipos reutilizam o Formulário Inicial sem fichas técnicas digitais',async()=>{
   const s=setup();await s.open({initialYouthId:'young-1'});
   const program=modal(s).querySelector('[name="program_type"]');
   assert.deepEqual([...program.querySelectorAll('option')].map(o=>o.value).filter(Boolean),['pvida','ptrampo','outras-demandas']);
-  select(s,'program_type','ptrampo');program.dispatchEvent(new s.window.Event('change'));
-  assert(modal(s).querySelector('[data-tsf-field="work_desire"]'));
-  assert(modal(s).querySelector('[data-tsf-field="monitor_short"]'));
-  assert(modal(s).querySelector('[data-tsf-field="followup_type"]'));
-  const work=modal(s).querySelector('[data-tsf-field="work_desire"] textarea');work.value='Trabalhar com informática';
-  select(s,'program_type','outras-demandas');program.dispatchEvent(new s.window.Event('change'));
-  assert(modal(s).querySelector('[data-tsf-field="demand"]'));
-  select(s,'program_type','ptrampo');program.dispatchEvent(new s.window.Event('change'));
-  assert.equal(modal(s).querySelector('[data-tsf-field="work_desire"] textarea').value,'Trabalhar com informática');
+  for(const type of ['ptrampo','outras-demandas','pvida']){
+    select(s,'program_type',type);program.dispatchEvent(new s.window.Event('change'));
+    assert.equal(modal(s).querySelectorAll('[data-tsf-field]').length,0);
+    assert.match(modal(s).textContent,/Formulário Inicial já vinculado/);
+  }
 });
-
-test('salva resposta do anexo correspondente e o complemento habilitado junto ao atendimento',async()=>{
+test('salva atendimento sem ficha técnica gerada',async()=>{
   const s=setup();await s.open({initialYouthId:'young-1'});complete(s);
-  modal(s).querySelector('[data-tsf-field="objectives"] textarea').value='Concluir os estudos';
-  modal(s).querySelector('[data-tsf-enable-accompaniment]').checked=true;
-  modal(s).querySelector('[data-tsf-complete-accompaniment]').checked=true;
-  modal(s).querySelector('[data-tsf-field="mother_education"] select').value='Ensino médio completo';
   modal(s).querySelector('form').dispatchEvent(new s.window.Event('submit',{cancelable:true}));await settle();
-  assert.equal(s.saved[0].program_type,'pvida');
-  assert.equal(s.saved[0].documents.length,2);
-  assert.equal(s.saved[0].documents[0].payload.objectives,'Concluir os estudos');
-  assert.equal(s.saved[0].documents[0].record_state,'complete');
-  assert.equal(s.saved[0].documents[1].form_slug,'acompanhamento');
-  assert.equal(s.saved[0].documents[1].youth_id,'young-1');
-  assert.equal(s.saved[0].documents[1].record_state,'complete');
+  assert.equal(s.saved[0].program_type,'pvida');assert.equal(s.saved[0].documents,undefined);
+  assert.equal(s.saved[0].registry.length,1);assert.equal(s.saved[0].registry[0].youth_id,'young-1');assert.equal(s.saved[0].registry[0].initial_created,false);
 });
 
 test('cadastra jovem sem sair do atendimento usando o Formulário Inicial',async()=>{
@@ -143,15 +130,14 @@ test('cadastra jovem sem sair do atendimento usando o Formulário Inicial',async
   assert(modal(s).querySelector('[data-tsf-selected="young-3"]'));
 });
 
-test('acompanhamento preserva respostas anteriores e grava a evolução na evidência',async()=>{
+test('acompanhamento vincula atendimento anterior sem copiar respostas',async()=>{
   const s=setup();await s.open({initialYouthId:'young-1',initialProgram:'pvida',followupServiceId:'service-old'});
-  assert.equal(modal(s).querySelector('[data-tsf-field="objectives"] textarea').value,'Meta anterior');
+  assert.equal(modal(s).querySelector('[data-tsf-field="objectives"]'),null);
   modal(s).querySelector('[name="reason"]').value='Revisão do plano';
   modal(s).querySelector('[name="summary"]').value='Avançou na matrícula';
   modal(s).querySelector('[name="professional_ids"]').checked=true;
   modal(s).querySelector('form').dispatchEvent(new s.window.Event('submit',{cancelable:true}));await settle();
-  assert.equal(s.saved[0].documents[0].payload._previous_service_id,'service-old');
-  assert.equal(s.saved[0].documents[0].payload._technical_note,'Avançou na matrícula');
+  assert.equal(s.saved[0].registry[0].previous_service_id,'service-old');assert.equal(s.saved[0].summary,'Avançou na matrícula');
 });
 
 test('permissão é atualizada após troca de conta e revogação de perfil, sem reutilizar a sessão anterior',async()=>{

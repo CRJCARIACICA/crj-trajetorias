@@ -45,9 +45,10 @@ async function loadEvidence(filters){
     if(start)q=q.gte('service_date',start);if(end)q=q.lte('service_date',end);return q;
   });
   const ids=services.map(s=>s.id);
-  const [links,docs]=await Promise.all([
-    byIds('technical_service_youth','service_id,youth_id','service_id',ids),
-    byIds('methodology_form_submissions','id,source_id,form_slug,youth_id,record_state','source_id',ids,q=>q.eq('source_type','technical_service_records').is('deleted_at',null))
+  const [links,docs,physical]=await Promise.all([
+    byIds('technical_service_youth','service_id,youth_id,registry_kind,initial_form_submission_id,previous_service_id','service_id',ids),
+    byIds('methodology_form_submissions','id,source_id,form_slug,youth_id,record_state','source_id',ids,q=>q.eq('source_type','technical_service_records').is('deleted_at',null)),
+    byIds('technical_service_physical_attachments','id,service_id,youth_id,filename,mime_type','service_id',ids)
   ]);
   const youthIds=[...new Set(links.map(x=>x.youth_id))];
   const [people,demographics]=await Promise.all([
@@ -57,7 +58,7 @@ async function loadEvidence(filters){
   const peopleMap=new Map(people.map(x=>[x.id,x])),demoMap=new Map(demographics.map(x=>[x.youth_id,x])),serviceMap=new Map(services.map(x=>[x.id,x]));
   return links.map(link=>{
     const s=serviceMap.get(link.service_id),p=peopleMap.get(link.youth_id)||{},d=demoMap.get(link.youth_id)||{};
-    return s?{...s,...d,youth_id:link.youth_id,youth_name:p.full_name||p.preferred_name||'Jovem',documents:docs.filter(x=>x.source_id===s.id&&x.youth_id===link.youth_id)}:null;
+    return s?{...s,...d,registry_kind:link.registry_kind,initial_form_submission_id:link.initial_form_submission_id,physical:physical.filter(x=>x.service_id===s.id&&x.youth_id===link.youth_id),youth_id:link.youth_id,youth_name:p.full_name||p.preferred_name||'Jovem',documents:docs.filter(x=>x.source_id===s.id&&x.youth_id===link.youth_id)}:null;
   }).filter(Boolean);
 }
 function options(rows,key,current){
@@ -77,8 +78,17 @@ export async function renderTechnicalServiceEvidence(root,profile=null){
   const el=name=>root.querySelector('[data-ev-'+name+']');
   const draw=()=>{
     visible=filterEvidenceRows(all,filters);
-    el('results').innerHTML=`<p class="tw-note">${visible.length} registro(s) nominal(is) · ${new Set(visible.map(x=>x.youth_id)).size} jovem(ns) único(s)</p><div style="overflow:auto"><table class="tw-evidence-table"><thead><tr><th>Data</th><th>Jovem</th><th>Tipo</th><th>Evidências e acompanhamento</th></tr></thead><tbody>${visible.map((r,i)=>`<tr><td>${esc(fmt(r.service_date))}</td><td>${esc(r.youth_name)}</td><td>${esc(labels[r.program_type]||r.program_type)}${r.status==='cancelado'?' · Cancelado':''}</td><td><div class="actions">${r.documents.map(d=>`<button type="button" class="btn secondary" data-ev-download="${esc(d.id)}" data-format="pdf">${d.form_slug==='acompanhamento'?'Anexo 3':d.form_slug==='pvida'?'Anexo 4':d.form_slug==='outras-demandas'?'Anexo 5':'Anexo 6'} PDF${d.record_state==='draft'?' · parcial':''}</button><button type="button" class="btn" data-ev-download="${esc(d.id)}" data-format="docx">DOCX</button>`).join('')||'<span class="tw-note">Sem anexo vinculado</span>'}${canRegisterTechnicalService(profile)&&['pvida','ptrampo','outras-demandas'].includes(r.program_type)?`<button type="button" class="btn" data-ev-follow="${i}">Acompanhamento</button>`:''}</div></td></tr>`).join('')||'<tr><td colspan="4">Nenhum atendimento para estes filtros.</td></tr>'}</tbody></table></div>`;
+    el('results').innerHTML=`<p class="tw-note">${visible.length} registro(s) nominal(is) · ${new Set(visible.map(x=>x.youth_id)).size} jovem(ns) único(s)</p><div style="overflow:auto"><table class="tw-evidence-table"><thead><tr><th>Data</th><th>Jovem</th><th>Tipo</th><th>Evidências e acompanhamento</th></tr></thead><tbody>${visible.map((r,i)=>`<tr><td>${esc(fmt(r.service_date))}</td><td>${esc(r.youth_name)}</td><td>${esc(labels[r.program_type]||r.program_type)}${r.registry_kind==='acompanhamento'?' · Acompanhamento complementar':r.registry_kind==='primeiro_acesso'?' · Primeiro acesso':''}${r.status==='cancelado'?' · Cancelado':''}</td><td><div class="actions">${r.documents.map(d=>`<button type="button" class="btn secondary" data-ev-download="${esc(d.id)}" data-format="pdf">${d.form_slug==='acompanhamento'?'Anexo 3':d.form_slug==='pvida'?'Anexo 4':d.form_slug==='outras-demandas'?'Anexo 5':'Anexo 6'} PDF${d.record_state==='draft'?' · parcial':''}</button><button type="button" class="btn" data-ev-download="${esc(d.id)}" data-format="docx">DOCX</button>`).join('')}${r.physical.map(d=>`<button type="button" class="btn secondary" data-ev-physical="${esc(d.id)}">${esc(d.filename)}</button>`).join('')}${!r.documents.length&&!r.physical.length?'<span class="tw-note">Sem ficha física digitalizada</span>':''}${canRegisterTechnicalService(profile)&&['pvida','ptrampo','outras-demandas'].includes(r.program_type)?`<button type="button" class="btn" data-ev-follow="${i}">Acompanhamento</button>`:''}</div></td></tr>`).join('')||'<tr><td colspan="4">Nenhum atendimento para estes filtros.</td></tr>'}</tbody></table></div>`;
     el('results').querySelectorAll('[data-ev-download]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{await downloadEvidence(b.dataset.evDownload,b.dataset.format)}catch(e){alert(e.message||e)}finally{b.disabled=false}});
+    el('results').querySelectorAll('[data-ev-physical]').forEach(b=>b.onclick=async()=>{
+      b.disabled=true;
+      try{
+        const {data,error}=await client().from('technical_service_physical_attachments').select('filename,mime_type,file_bytes').eq('id',b.dataset.evPhysical).single();if(error)throw error;
+        const hex=String(data.file_bytes||'').slice(2);if(!hex||!/^[0-9a-f]+$/i.test(hex)||hex.length%2)throw new Error('Arquivo inválido.');
+        const bytes=new Uint8Array(hex.length/2);for(let i=0;i<bytes.length;i++)bytes[i]=parseInt(hex.slice(i*2,i*2+2),16);
+        const url=URL.createObjectURL(new Blob([bytes],{type:data.mime_type})),link=document.createElement('a');link.href=url;link.download=data.filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      }catch(e){alert(e.message||e)}finally{b.disabled=false}
+    });
     el('results').querySelectorAll('[data-ev-follow]').forEach(b=>b.onclick=()=>{const r=visible[Number(b.dataset.evFollow)];openTechnicalService({initialYouthId:r.youth_id,initialProgram:r.program_type,followupServiceId:r.id})});
   };
   const load=async()=>{

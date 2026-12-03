@@ -11,7 +11,7 @@ attendance as (
  select a.*,w.title,w.active,coalesce(s.location_type,w.loc) loc,w.lab from attendance a join w on wid=a.workshop_id::text left join public.workshop_sessions s on s.id=a.session_id left join public.workshop_calendar c on c.id=s.calendar_entry_id where c.status is distinct from 'cancelada'
 ), tech as (
  select t.*,p.title,p.linked_action_types,p.location_type,e.id execution_id,coalesce(e.execution_date,t.service_date) d from public.technical_service_records t left join public.technical_action_executions e on e.service_record_id=t.id left join public.technical_action_plans p on p.id=e.plan_id,bounds
- where coalesce(e.execution_date,t.service_date)>=lo and coalesce(e.execution_date,t.service_date)<hi and t.status in ('realizado','em_acompanhamento') and coalesce(e.execution_status,'realizada') in ('realizada','parcial')
+ where coalesce(e.execution_date,t.service_date)>=lo and coalesce(e.execution_date,t.service_date)<hi and t.status in ('realizado','em_acompanhamento','encaminhado') and coalesce(e.execution_status,'realizada') in ('realizada','parcial')
 ), tp as (
  select t.*,u.person from tech t cross join lateral (
  select a.youth_id person from public.technical_action_attendance a where a.execution_id=t.execution_id and a.present
@@ -30,11 +30,16 @@ form_refs as (
  exists(select 1 from (values(f.payload->'work_referrals'),(f.payload->'first_referrals'),(f.payload->'referrals')) v(j) where v.j ? k.val or v.j=to_jsonb(k.val))
  or exists(select 1 from (values(f.payload->>k.field),(f.payload->>k.otherfield),(case when k.key='education' then f.payload->>'education_referrals' end)) v(s) where trim(coalesce(s,''))<>'' and lower(trim(s)) not in ('não','nenhum','não se aplica','não houve encaminhamento','-'))
  or (k.key='education' and f.payload->'first_actions' ? 'Rede de Ensino (Educação formal)')
+), registry_refs as (
+ select distinct k.key,t.d,t.id origin,l.youth_id from tech t join public.technical_service_youth l on l.service_id=t.id cross join lateral unnest(l.registry_referrals) k(key)
+), all_mse as (
+ select youth_id,d,payload->>'mse_status' status,submitted_at,id from fm where youth_id is not null and payload->>'mse_status' in ('Egresso','Em cumprimento','Não se aplica')
+ union all select l.youth_id,t.d,l.registry_mse_status,t.created_at,t.id from tech t join public.technical_service_youth l on l.service_id=t.id where l.registry_mse_status is not null
 ), mse as (
- select distinct on(youth_id) youth_id,d,payload->>'mse_status' status from fm where youth_id is not null and payload->>'mse_status' in ('Egresso','Em cumprimento','Não se aplica') order by youth_id,d desc,submitted_at desc,id desc
+ select distinct on(youth_id) youth_id,d,status from all_mse order by youth_id,d desc,submitted_at desc,id desc
 ), raw(k,d,label,n) as (
  select k,d,'Oficina · '||title,1 from wr cross join lateral (values ('workshops',active),('external',loc='Externa'),('lab',lab or loc='LABPoca')) v(k,yes) where yes
- union all select k,d,coalesce('Ação técnica · '||title,'Atendimento técnico · '||program_type),1 from tp cross join lateral (values (program_type,true),('shows',linked_action_types @> '[{"type":"mostra_profissoes"}]'),('external',location_type='atividade_externa' or linked_action_types @> '[{"type":"passeio"}]'),('benefit_activity',linked_action_types @> '[{"type":"atendimento_beneficio"}]'),('internship_activity',title ~* 'CIEE' and title ~* 'estágio'),('cfdh',linked_action_types @> '[{"type":"cfdh"}]')) v(k,yes) where yes and k in ('ptrampo','pvida','shows','external','cfdh','benefit_activity','internship_activity')
+ union all select k,d,coalesce('Ação técnica · '||title,'Atendimento técnico · '||program_type),1 from tp cross join lateral (values (program_type,true),('shows',linked_action_types @> '[{"type":"mostra_profissoes"}]'),('external',location_type='atividade_externa' or linked_action_types @> '[{"type":"passeio"}]'),('benefit_activity',linked_action_types @> '[{"type":"atendimento_beneficio"}]'),('internship_activity',title ~* 'CIEE' and title ~* 'estágio'),('cfdh',linked_action_types @> '[{"type":"cfdh"}]')) v(k,yes) where yes and k in ('ptrampo','pvida','outras-demandas','shows','external','cfdh','benefit_activity','internship_activity')
  union all select k,d,'CFDH · '||coalesce(title,'Ação'),1 from cf cross join lateral (values ('cfdh',true),('pvida',links @> '[{"program":"pvida"}]'),('ptrampo',links @> '[{"program":"ptrampo"}]'),('shows',links @> '[{"program":"mostra_profissoes"}]' or links @> '[{"program":"mostra_crj"}]'),('lab',origin is null and (loc='LABPoca' or links @> '[{"program":"labpoca"}]')),('external',origin is null and (loc='Externa' or links @> '[{"program":"passeio_cultural"}]'))) v(k,yes) where yes
  union all select k,record_date,'Educadores · '||coalesce(title,record_type),coalesce(nullif(participants_count,0),case when coalesce(youth_id,provisional_person_id) is not null then 1 else participants_count end) from ed cross join lateral (values ('shows',record_type='mostra' or (record_type in ('passeio_visita','atividade_externa','evento_programacao') and title ~* '\mmostra\M')),('external',record_type in ('atividade_externa','passeio_visita')),('lab',record_type='trampo_labpoca' and workshop_id is null)) v(k,yes) where yes
  union all select 'other_activity',t.d,'Equipe técnica · '||t.program_type,1 from tp t where t.program_type not in ('pvida','ptrampo')
@@ -44,7 +49,7 @@ form_refs as (
  union all select 'benefits',benefit_date,'Benefícios · concessão registrada',1 from public.benefits,bounds where benefit_date>=lo and benefit_date<hi and youth_id is not null
  union all select 'lab',l.list_date,'Recepção · uso iniciado no LABPoca',1 from public.access_presence_records r join public.access_daily_lists l on l.id=r.list_id,bounds where l.list_date>=lo and l.list_date<hi and exists(select 1 from public.access_presence_rooms room join public.access_resources res on res.id=room.room_id where room.presence_id=r.id and res.code='labpoca' and room.started_at is not null)
  union all select 'free',l.list_date,'Recepção · lista de uso livre',1 from public.access_presence_records r join public.access_daily_lists l on l.id=r.list_id,bounds where l.list_date>=lo and l.list_date<hi
- union all select key,d,'Equipe técnica · encaminhamento registrado em formulário',1 from form_refs
+ union all select key,d,'Equipe técnica · encaminhamento registrado em formulário',1 from (select * from form_refs union select * from registry_refs) refs
  union all select case lower(trim(area)) when 'emprego' then 'job' when 'estágio' then 'internship' when 'mei' then 'mei' when 'assistência social' then 'social' when 'educação' then 'education' when 'saúde' then 'health' else 'other' end,referral_date,'Encaminhamentos · registro formal',1 from public.referrals,bounds where referral_date>=lo and referral_date<hi and coalesce(status,'') not in ('cancelado','cancelada')
  union all select case status when 'Egresso' then 'former' else 'measure' end,d,'Acompanhamento · situação declarada',1 from mse where status<>'Não se aplica'
 ) select k,d,label,sum(n)::bigint from raw group by k,d,label order by k,d,label

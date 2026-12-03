@@ -39,6 +39,14 @@ export async function createTechnicalService(row){
   const professionalIds=Array.isArray(row.professional_ids)?row.professional_ids:row.professional_ids?[row.professional_ids]:[];
   if(!youthIds.length)throw new Error('Selecione ao menos um jovem atendido.');
   if(!professionalIds.length)throw new Error('Selecione ao menos um técnico responsável.');
+  if(Array.isArray(row.registry)&&mode!=='mock'){
+    const {data,error}=await supabase.rpc('save_technical_service_registry',{
+      p_record:{service_date:row.service_date,service_type:row.service_type,program_type:row.program_type,reason:row.reason,summary:row.summary,status:row.status,duration_hours:row.duration_hours},
+      p_youth_ids:youthIds,p_professional_ids:professionalIds,p_registry:row.registry
+    });
+    if(error)throw error;
+    return data;
+  }
   // O formulário metodológico e as relações do atendimento são gravados numa
   // única transação no banco; uma falha não deixa atendimento incompleto.
   if(Array.isArray(row.documents)&&mode!=='mock'){

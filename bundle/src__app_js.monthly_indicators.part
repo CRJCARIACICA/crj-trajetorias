@@ -6,6 +6,7 @@ const metrics = {
   shows:['Participantes em mostras','Mostra Semestral e Educadores · público registrado por fonte. Quando ambas têm público, confira se é a mesma mostra.'],
   ptrampo:['Participações em PTrampo','Equipe técnica · jovens vinculados a atendimentos realizados de PTrampo.'],
   pvida:['Participações em PVida','Equipe técnica · jovens vinculados a atendimentos realizados de PVida.'],
+  'outras-demandas':['Atendimentos em Outras Demandas','Equipe técnica · cada atendimento nominal realizado, incluindo acompanhamentos complementares.'],
   cfdh:['Participações em CFDH','CFDH · presenças confirmadas nas listas de cada ação, incluindo as integradas às oficinas.'],
   external:['Participações em atividades externas','Educadores · público de atividades externas e passeios/visitas.'],
   lab:['Participações em LABPoca','Oficinas · presenças nas turmas LABPoca ou realizadas no espaço.'],

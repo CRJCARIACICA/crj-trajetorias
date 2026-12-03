@@ -1,4 +1,4 @@
-import { apiMode, supabaseClient, getSession, createTechnicalService, createYouth } from './api.js?v=20261004-2';
+import { apiMode, supabaseClient, getSession, createTechnicalService, createYouth, getYouth, updateYouth, saveFormSubmission } from './api.js?v=20261004-2';
 import { canRegisterTechnicalService } from './permissions.js?v=20261026-technical-service1';
 import { FORM_MAP } from './forms.js?v=20261003-6';
 
@@ -67,7 +67,7 @@ function injectStyle(){
 async function loadPeopleAndTeam(){
   const client=c();
   const [yq,tq]=await Promise.all([
-    client.from('young_people').select('id,full_name,preferred_name,neighborhood,cpf,birth_date,reference_person,reference_phone,phone,email,status').order('full_name'),
+    client.from('young_people').select('id,full_name,preferred_name,neighborhood,cpf,birth_date,reference_person,reference_phone,phone,email,status,initial_form_status,initial_form_submission_id').order('full_name'),
     client.from('profiles').select('id,display_name,role,team,active').eq('active',true).order('display_name')
   ]);
   if(yq.error)throw yq.error;if(tq.error)throw tq.error;
@@ -136,44 +136,47 @@ export async function openTechnicalService({initialYouthId='',returnYouthId='',i
     const selected=new Set();
     if(initialYouthId&&byId.has(initialYouthId))selected.add(initialYouthId);
     const program=PROGRAMS[initialProgram]?initialProgram:'';
-    let previousDocs=[];
-    if(followupServiceId){
-      const previous=await c().from('methodology_form_submissions').select('form_slug,youth_id,payload,record_state').eq('source_type','technical_service_records').eq('source_id',followupServiceId).is('deleted_at',null);
-      if(previous.error)throw previous.error;
-      previousDocs=previous.data||[];
-    }
-    const drafts=new Map(previousDocs.map(d=>[d.youth_id+'::'+d.form_slug,d.payload||{}]));
+    const initialCreated=new Set(), registryDrafts=new Map();
     document.querySelector('#technical-service-flow-modal')?.remove();
     const bg=document.createElement('div');bg.id='technical-service-flow-modal';bg.className='tsf-bg';
-    bg.innerHTML=`<div class="tsf-modal"><div class="tsf-head"><div><h3>Novo atendimento da Equipe Técnica</h3><p class="muted">O registro será associado automaticamente à trajetória do jovem selecionado.</p></div><button type="button" class="tsf-close" data-tsf-close>×</button></div><form id="technical-service-unified-form"><div class="tsf-body"><div class="notice info"><b>Fluxo único de atendimento.</b><br>Selecione o tipo de atendimento e o jovem. Não é necessário abrir a aba de Formulários nem escolher a trajetória novamente.</div><div class="tsf-grid" style="margin-top:12px"><div class="field"><label>Data do atendimento</label><input class="input" type="date" name="service_date" value="${today()}" required></div><div class="field"><label>Modalidade</label><select name="service_type" required><option value="individual">Individual</option><option value="coletivo">Coletivo</option></select></div></div><div class="field"><label>Duração do atendimento (horas)</label><input class="input" type="number" min="0" step="0.25" name="duration_hours" placeholder="Ex.: 1,5"></div><div class="field"><label>Tipo de atendimento</label><select name="program_type" required><option value="">Selecione o tipo de atendimento</option>${Object.entries(PROGRAMS).map(([k,v])=>`<option value="${k}" ${program===k?'selected':''}>${esc(v)}</option>`).join('')}</select><small>Mesmos tipos utilizados na Área da Equipe Técnica.</small></div><div class="tsf-section"><h4 style="margin:0 0 8px">Jovem(ns) atendido(s)</h4><div class="field tsf-search"><label>Buscar por CPF ou nome</label><input class="input" type="search" data-tsf-search autocomplete="off" placeholder="Digite nome, apelido ou CPF"><div class="tsf-results hidden" data-tsf-results></div></div><div class="actions" style="margin-top:8px"><button type="button" class="btn secondary" data-tsf-new-person>+ Cadastrar jovem pelo Formulário Inicial</button></div><div class="tsf-registration tsf-annex" data-tsf-registration hidden><h4>Anexo 1 · Formulário Inicial</h4><p class="muted">Preencha o cadastro e adicione o jovem a este atendimento.</p><div data-tsf-initial-fields></div><button type="button" class="btn secondary" data-tsf-create-person>Salvar cadastro e selecionar</button></div><div class="tsf-selected-list" data-tsf-selected-list></div><div data-tsf-identification></div></div><div class="tsf-documents" data-tsf-documents></div><div class="tsf-section"><h4 style="margin:0 0 8px">Técnico(s) responsável(is)</h4><div class="tsf-techs">${techs.map(p=>`<label class="tsf-tech"><input type="checkbox" name="professional_ids" value="${esc(p.id)}" ${p.id===me.id?'checked':''}><span><b>${esc(p.display_name)}</b><small>${esc(ROLE_LABELS[p.role]||p.role)}</small></span></label>`).join('')||'<div class="tsf-empty">Nenhum técnico ativo disponível.</div>'}</div></div><div class="field"><label>Motivo do atendimento / síntese para evidência</label><input class="input" name="reason" required placeholder="Ex.: orientação familiar, demanda escolar, PTrampo..."></div><div class="field"><label>Resumo técnico interno / evolução</label><textarea name="summary"></textarea><small>Conteúdo restrito à Equipe Técnica; será incluído no anexo individual do atendimento.</small></div><div class="field"><label>Situação</label><select name="status"><option value="realizado">Realizado</option><option value="em_acompanhamento">Em acompanhamento</option><option value="encaminhado">Encaminhado</option></select></div></div><div class="tsf-actions"><button class="btn secondary" type="button" data-tsf-close>Cancelar</button><button class="btn primary" type="submit">Salvar atendimento</button></div></form></div>`;
+    bg.innerHTML=`<div class="tsf-modal"><div class="tsf-head"><div><h3>Novo atendimento da Equipe Técnica</h3><p class="muted">O registro será associado automaticamente à trajetória do jovem selecionado.</p></div><button type="button" class="tsf-close" data-tsf-close>×</button></div><form id="technical-service-unified-form"><div class="tsf-body"><div class="notice info"><b>Registro técnico simplificado.</b><br>O Formulário Inicial é único. Preencha a ficha técnica em papel e registre aqui o atendimento, com digitalização opcional.</div><div class="tsf-grid" style="margin-top:12px"><div class="field"><label>Data do atendimento</label><input class="input" type="date" name="service_date" value="${today()}" required></div><div class="field"><label>Modalidade</label><select name="service_type" required><option value="individual">Individual</option><option value="coletivo">Coletivo</option></select></div></div><div class="field"><label>Duração do atendimento (horas)</label><input class="input" type="number" min="0" step="0.25" name="duration_hours" placeholder="Ex.: 1,5"></div><div class="field"><label>Tipo de atendimento</label><select name="program_type" required><option value="">Selecione o tipo de atendimento</option>${Object.entries(PROGRAMS).map(([k,v])=>`<option value="${k}" ${program===k?'selected':''}>${esc(v)}</option>`).join('')}</select><small>Mesmos tipos utilizados na Área da Equipe Técnica.</small></div><div class="tsf-section"><h4 style="margin:0 0 8px">Jovem(ns) atendido(s)</h4><div class="field tsf-search"><label>Buscar por CPF ou nome</label><input class="input" type="search" data-tsf-search autocomplete="off" placeholder="Digite nome, apelido ou CPF"><div class="tsf-results hidden" data-tsf-results></div></div><div class="actions" style="margin-top:8px"><button type="button" class="btn secondary" data-tsf-new-person>+ Cadastrar jovem pelo Formulário Inicial</button></div><div class="tsf-registration tsf-annex" data-tsf-registration hidden><h4>Anexo 1 · Formulário Inicial</h4><p class="muted">Preencha o cadastro e adicione o jovem a este atendimento.</p><div data-tsf-initial-fields></div><button type="button" class="btn secondary" data-tsf-create-person>Salvar cadastro e selecionar</button></div><div class="tsf-selected-list" data-tsf-selected-list></div><div data-tsf-identification></div></div><div class="tsf-documents" data-tsf-documents></div><div class="tsf-section"><h4 style="margin:0 0 8px">Técnico(s) responsável(is)</h4><div class="tsf-techs">${techs.map(p=>`<label class="tsf-tech"><input type="checkbox" name="professional_ids" value="${esc(p.id)}" ${p.id===me.id?'checked':''}><span><b>${esc(p.display_name)}</b><small>${esc(ROLE_LABELS[p.role]||p.role)}</small></span></label>`).join('')||'<div class="tsf-empty">Nenhum técnico ativo disponível.</div>'}</div></div><div class="field"><label>Motivo do atendimento (opcional)</label><input class="input" name="reason" placeholder="Ex.: orientação familiar, demanda escolar, PTrampo..."></div><div class="field"><label>Resumo técnico interno / evolução</label><textarea name="summary"></textarea><small>Opcional. Conteúdo restrito à equipe autorizada.</small></div><div class="field"><label>Situação</label><select name="status"><option value="realizado">Realizado</option><option value="em_acompanhamento">Em acompanhamento</option><option value="encaminhado">Encaminhado</option></select></div></div><div class="tsf-actions"><button class="btn secondary" type="button" data-tsf-close>Cancelar</button><button class="btn primary" type="submit">Salvar atendimento</button></div></form></div>`;
     document.body.appendChild(bg);
     clearNewServiceParams();
     const form=bg.querySelector('#technical-service-unified-form'),search=bg.querySelector('[data-tsf-search]'),results=bg.querySelector('[data-tsf-results]'),selectedList=bg.querySelector('[data-tsf-selected-list]'),identity=bg.querySelector('[data-tsf-identification]'),serviceType=form.querySelector('[name="service_type"]'),programSelect=form.querySelector('[name="program_type"]'),docRoot=bg.querySelector('[data-tsf-documents]');
 
-    const saveDrafts=()=>{
-      docRoot.querySelectorAll('[data-tsf-docprefix]').forEach(box=>{
-        const key=box.dataset.tsfDocprefix;
-        drafts.set(key,readAnnex(box,key));
-        const enabled=box.querySelector('[data-tsf-enable-accompaniment]');
-        if(enabled)drafts.set(key+'::enabled',enabled.checked);
-        const complete=box.querySelector('[data-tsf-complete-accompaniment]');
-        if(complete)drafts.set(key+'::complete',complete.checked);
-      });
-    };
+    const draftFor=id=>{if(!registryDrafts.has(id))registryDrafts.set(id,{files:[],referrals:[],mse_status:''});return registryDrafts.get(id)};
+    const referralOptions={job:'Emprego',internship:'Estágio',mei:'MEI',social:'Assistência social',education:'Educação',health:'Saúde',other:'Outros'};
     const drawDocuments=()=>{
-      saveDrafts();
-      const type=programSelect.value;
-      if(!PROGRAMS[type]||!selected.size){docRoot.innerHTML='';return}
-      const def=FORM_MAP[type],acomp=FORM_MAP.acompanhamento;
       docRoot.innerHTML=[...selected].map(id=>{
-        const person=byId.get(id),key=id+'::'+type,ak=id+'::acompanhamento';
-        const values={...identityValues(person),...(drafts.get(key)||{})};
-        const av={...identityValues(person),...(drafts.get(ak)||{})};
-        if(!av.followup_type?.length)av.followup_type=[PROGRAMS[type]];
-        const active=drafts.has(ak+'::enabled')?drafts.get(ak+'::enabled'):previousDocs.some(x=>x.youth_id===id&&x.form_slug==='acompanhamento');
-        const complete=drafts.has(ak+'::complete')?drafts.get(ak+'::complete'):previousDocs.some(x=>x.youth_id===id&&x.form_slug==='acompanhamento'&&x.record_state==='complete');
-        return `<section class="tsf-annex" data-tsf-docprefix="${esc(key)}"><h4>${esc(def.annex)} · ${esc(def.title)} — ${esc(person.full_name)}</h4><p class="muted">As perguntas correspondem ao formulário selecionado. Campos complementares podem ser concluídos no acompanhamento.</p>${annexSections(def,values,key)}</section><details class="tsf-annex" data-tsf-docprefix="${esc(ak)}"><summary>Anexo 3 · Formulário de Acompanhamento — ${esc(person.full_name)}</summary><p><label><input type="checkbox" data-tsf-enable-accompaniment ${active?'checked':''}> Salvar este anexo complementar neste atendimento</label> · <label><input type="checkbox" data-tsf-complete-accompaniment ${complete?'checked':''}> Anexo concluído</label></p>${annexSections(acomp,av,ak)}</details>`;
+        const person=byId.get(id),d=draftFor(id);
+        if(!person.initial_form_submission_id)return `<section class="tsf-annex" data-tsf-registry="${esc(id)}"><h4>${esc(person.full_name)}</h4><p>Formulário Inicial ainda não vinculado. Preencha uma única vez.</p><button class="btn secondary" type="button" data-tsf-complete-initial>Preencher Formulário Inicial</button><div data-tsf-existing-initial></div></section>`;
+        return `<section class="tsf-annex" data-tsf-registry="${esc(id)}"><h4>${esc(person.full_name)} · ${initialCreated.has(id)?'Primeiro acesso':'Acompanhamento complementar'}</h4><p class="muted">Formulário Inicial já vinculado${person.initial_form_status==='provisorio'?' (cadastro provisório; pendências podem ser completadas na trajetória)':''}. Não será gerada outra ficha técnica.</p><label>Ficha física digitalizada (opcional) <input class="input" type="file" data-tsf-files accept="application/pdf,image/jpeg,image/png,image/webp" multiple></label><small data-tsf-files-label>${esc(d.files.map(f=>f.name).join(', ')||'PDF, JPEG, PNG ou WEBP — até 4 MB por arquivo e 8 MB no atendimento.')}</small><button type="button" class="btn secondary" data-tsf-clear-files ${d.files.length?'':'hidden'}>Remover anexos</button><details><summary>Indicadores complementares (opcional)</summary><p class="muted">Marque somente encaminhamentos realizados.</p><div class="tsf-options">${Object.entries(referralOptions).map(([k,v])=>`<label><input type="checkbox" data-tsf-referral value="${k}" ${d.referrals.includes(k)?'checked':''}> ${esc(v)}</label>`).join('')}</div><label>Situação socioeducativa <select data-tsf-mse><option value="">Não informada neste atendimento</option>${['Em cumprimento','Egresso','Não se aplica'].map(x=>`<option ${d.mse_status===x?'selected':''} value="${esc(x)}">${esc(x)}</option>`).join('')}</select></label></details></section>`;
       }).join('');
+      docRoot.querySelectorAll('[data-tsf-registry]').forEach(section=>{
+        const id=section.dataset.tsfRegistry,d=draftFor(id),input=section.querySelector('[data-tsf-files]');
+        if(input){
+          const label=section.querySelector('[data-tsf-files-label]'),clear=section.querySelector('[data-tsf-clear-files]');
+          input.onchange=()=>{const next=[...input.files];if(next.some(f=>!['application/pdf','image/jpeg','image/png','image/webp'].includes(f.type)||!f.size||f.size>4194304)){input.value='';toast('Selecione PDF, JPEG, PNG ou WEBP de até 4 MB.','danger');return}d.files=next;label.textContent=next.map(f=>f.name).join(', ')||'Nenhum arquivo selecionado';clear.hidden=!next.length};
+          clear.onclick=()=>{d.files=[];input.value='';label.textContent='Nenhum arquivo selecionado';clear.hidden=true};
+          section.querySelectorAll('[data-tsf-referral]').forEach(x=>x.onchange=()=>{d.referrals=[...section.querySelectorAll('[data-tsf-referral]:checked')].map(y=>y.value)});
+          section.querySelector('[data-tsf-mse]').onchange=e=>{d.mse_status=e.target.value};
+        }
+        const initialButton=section.querySelector('[data-tsf-complete-initial]');
+        if(initialButton)initialButton.onclick=async()=>{
+          initialButton.disabled=true;
+          try{
+            const existing=await getYouth(id),fields=section.querySelector('[data-tsf-existing-initial]'),prefix=id+'::initial';
+            fields.innerHTML=annexSections(FORM_MAP['formulario-inicial'],{...(existing.core||{}),...(existing.demographics||{})},prefix)+'<button class="btn primary" type="button" data-tsf-save-initial>Salvar Formulário Inicial</button>';
+            fields.querySelector('[data-tsf-save-initial]').onclick=async e=>{
+              const button=e.currentTarget,payload=readAnnex(fields,prefix);
+              if(!payload.full_name||!payload.preferred_name||!payload.birth_date){toast('Informe nome completo, nome preferido e data de nascimento.','danger');return}
+              button.disabled=true;
+              try{await updateYouth(id,payload);const doc=await saveFormSubmission('formulario-inicial',id,payload);if(!doc?.id)throw new Error('Formulário Inicial não vinculado.');Object.assign(byId.get(id),payload,{initial_form_submission_id:doc.id});initialCreated.add(id);drawSelected()}
+              catch(err){toast(err.message||String(err),'danger');button.disabled=false}
+            };
+          }catch(err){toast(err.message||String(err),'danger');initialButton.disabled=false}
+        };
+      });
     };
     const drawSelected=()=>{
       selectedList.innerHTML=[...selected].map(id=>byId.get(id)).filter(Boolean).map(selectedHtml).join('');
@@ -198,7 +201,7 @@ export async function openTechnicalService({initialYouthId='',returnYouthId='',i
     };
     search.addEventListener('input',searchNow);search.addEventListener('focus',searchNow);
     serviceType.addEventListener('change',()=>{if(serviceType.value==='individual'&&selected.size>1){const first=[...selected][0];selected.clear();selected.add(first);drawSelected()}});
-    programSelect.addEventListener('change',drawDocuments);
+    // A troca de tipo não altera cadastro ou anexos.
     const registration=bg.querySelector('[data-tsf-registration]');
     bg.querySelector('[data-tsf-new-person]').addEventListener('click',()=>{
       registration.hidden=!registration.hidden;
@@ -210,7 +213,9 @@ export async function openTechnicalService({initialYouthId='',returnYouthId='',i
       if(youth.some(y=>(person.cpf&&digits(y.cpf)&&digits(y.cpf)===digits(person.cpf))||(norm(y.full_name)===norm(person.full_name)&&y.birth_date===person.birth_date))){toast('Já existe um cadastro com este CPF ou com o mesmo nome e data de nascimento. Selecione o jovem existente.','danger');return}
       button.disabled=true;button.textContent='Salvando cadastro...';
       try{
-        const id=await createYouth(person),created={...person,id,status:'ativo'};
+        const id=await createYouth(person),fresh=await getYouth(id),created={...person,...fresh.core,id,status:'ativo'};
+        if(!created.initial_form_submission_id)throw new Error('Cadastro criado sem vínculo inicial. Localize o jovem para completar.');
+        initialCreated.add(id);
         youth.push(created);byId.set(id,created);if(serviceType.value==='individual')selected.clear();selected.add(id);
         registration.hidden=true;drawSelected();toast('Formulário Inicial salvo e jovem selecionado.');
       }catch(err){toast(err.message||String(err),'danger')}
@@ -227,17 +232,19 @@ export async function openTechnicalService({initialYouthId='',returnYouthId='',i
       if(!ps.length){toast('Selecione ao menos um técnico responsável.','danger');return}
       submit.disabled=true;const label=submit.textContent;submit.textContent='Salvando...';
       try{
-        saveDrafts();
-        const type=String(fd.get('program_type'));
-        const documents=[];
+        if(ys.some(id=>!byId.get(id)?.initial_form_submission_id))throw new Error('Preencha o Formulário Inicial dos jovens pendentes.');
+        const type=String(fd.get('program_type')),registry=[];
+        let totalBytes=0;
         for(const id of ys){
-          const data={...identityValues(byId.get(id)),...(drafts.get(id+'::'+type)||{}),_service_date:String(fd.get('service_date')||''),_duration_hours:String(fd.get('duration_hours')||''),_technical_note:String(fd.get('summary')||'').trim(),_previous_service_id:followupServiceId||null};
-          const content=Object.entries(data).some(([k,v])=>!k.startsWith('_')&&!['full_name','preferred_name','birth_date','cpf','reference_person','reference_phone'].includes(k)&&(Array.isArray(v)?v.length>0:v!==''&&v!=null));
-          documents.push({youth_id:id,form_slug:type,payload:data,record_state:content?'complete':'draft'});
-          const ak=id+'::acompanhamento';
-          if(drafts.get(ak+'::enabled'))documents.push({youth_id:id,form_slug:'acompanhamento',payload:{...identityValues(byId.get(id)),...(drafts.get(ak)||{}),_service_date:String(fd.get('service_date')||''),_duration_hours:String(fd.get('duration_hours')||''),_technical_note:String(fd.get('summary')||'').trim(),_previous_service_id:followupServiceId||null},record_state:drafts.get(ak+'::complete')?'complete':'draft'});
+          const draft=draftFor(id),attachments=[];
+          for(const file of draft.files){
+            totalBytes+=file.size;if(totalBytes>8388608)throw new Error('Os anexos somados devem ter até 8 MB.');
+            const base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(new Error('Falha ao ler anexo.'));reader.readAsDataURL(file)});
+            attachments.push({filename:file.name,mime_type:file.type,base64});
+          }
+          registry.push({youth_id:id,initial_created:initialCreated.has(id),previous_service_id:id===initialYouthId?followupServiceId||null:null,referrals:draft.referrals,mse_status:draft.mse_status,attachments});
         }
-        await createTechnicalService({service_date:fd.get('service_date'),service_type:fd.get('service_type'),program_type:type,youth_ids:ys,professional_ids:ps,reason:String(fd.get('reason')||'').trim(),summary:String(fd.get('summary')||'').trim(),status:fd.get('status')||'realizado',duration_hours:fd.get('duration_hours')||null,documents});
+        await createTechnicalService({service_date:fd.get('service_date'),service_type:fd.get('service_type'),program_type:type,youth_ids:ys,professional_ids:ps,reason:String(fd.get('reason')||'').trim(),summary:String(fd.get('summary')||'').trim(),status:fd.get('status')||'realizado',duration_hours:fd.get('duration_hours')||null,registry});
         bg.remove();toast('Atendimento técnico registrado e vinculado à trajetória.');
         if(returnYouthId&&ys.includes(returnYouthId)&&currentYouthId()!==returnYouthId){location.hash='jovem/'+returnYouthId;return}
         window.dispatchEvent(new HashChangeEvent('hashchange'));
