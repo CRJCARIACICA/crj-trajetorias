@@ -55,7 +55,7 @@ async function loadWorkshopFlags(id,form){
   const art=form.querySelector('[name="meta43_art_cultural"]'),lab=form.querySelector('[name="meta43_labpoca"]'),area=form.querySelector('[name="meta43_labpoca_area"]');
   if(art)art.checked=Boolean(q.data.is_art_cultural)||['arte','cultura'].includes(String(q.data.category||'').toLowerCase());
   if(lab)lab.checked=Boolean(q.data.is_labpoca)||String(q.data.location_type||'').toLowerCase()==='labpoca';
-  if(area&&q.data.labpoca_area)area.value=q.data.labpoca_area;
+  if(area&&!area.value&&q.data.labpoca_area)area.value=q.data.labpoca_area;
   syncWorkshopMeta(form);
 }
 function syncWorkshopMeta(form){
@@ -64,15 +64,15 @@ function syncWorkshopMeta(form){
   if(['Arte','Cultura'].includes(cat)&&art)art.checked=true;
   if(loc==='LABPoca'&&lab)lab.checked=true;
   if(areaWrap)areaWrap.hidden=!lab?.checked;
-  if(area)area.required=Boolean(lab?.checked);
+  if(area)area.disabled=!lab?.checked;
   if(note){
     const tags=[];if(cat==='Profissionalizante')tags.push('Profissionalizante → Tô no Topo');if(lab?.checked)tags.push('LABPoca → Tô no Topo + LABPoca');if(art?.checked)tags.push('Artístico-cultural → indicador próprio da 4.3');
     note.textContent=tags.length?tags.join(' · '):'A oficina continua no Cola Aê. Marque/classifique apenas os vínculos adicionais aplicáveis.';
   }
 }
 function bindWorkshopForm(form){
-  if(!form||bound.has(form))return;bound.add(form);
-  const submit=form.querySelector('button[type="submit"]');if(!submit)return;
+  if(!form||bound.has(form))return;
+  const submit=form.querySelector('button[type="submit"],button:not([type]),input[type="submit"]');if(!submit)return;bound.add(form);
   const box=document.createElement('div');box.className='m43-box';box.innerHTML=`<h4>Classificações adicionais · Meta 4.3</h4><p>Uma única oficina pode continuar no Cola Aê e, ao mesmo tempo, alimentar o Núcleo de Economia Criativa. Categoria <b>Profissionalizante</b> ou vínculo ao <b>LABPoca</b> classifica automaticamente a oficina também como <b>Tô no Topo</b>.</p><label class="m43-check"><input type="checkbox" name="meta43_art_cultural"><span><b>Oficina de arte ou cultura / finalidade artístico-cultural</b><small>Cria vínculo com o indicador “Atividades e eventos artístico-culturais”.</small></span></label><label class="m43-check"><input type="checkbox" name="meta43_labpoca"><span><b>Oficina vinculada ao LABPoca</b><small>Além de Tô no Topo, a execução de ao menos uma oficina vinculada comprova o funcionamento mensal do LABPoca.</small></span></label><div class="m43-field" data-meta43-lab-area hidden><label>Área do LABPoca</label><select name="meta43_labpoca_area"><option value="">Selecione</option><option value="estetica">Estética (LABPOCA)</option><option value="audiovisual">Audiovisual (LABSTUDIO)</option></select></div><div class="m43-status" data-meta43-auto-note></div>`;
   submit.insertAdjacentElement('beforebegin',box);
   for(const el of [form.querySelector('[name="category"]'),form.querySelector('[name="location_type"]'),box.querySelector('[name="meta43_art_cultural"]'),box.querySelector('[name="meta43_labpoca"]')])el?.addEventListener('change',()=>syncWorkshopMeta(form));
@@ -94,9 +94,36 @@ async function finalizeWorkshopMeta(pending){
 }
 function captureWorkshopSubmit(event){
   const form=event.target;if(!(form instanceof HTMLFormElement)||form.id!=='workshop-form')return;
+  bindWorkshopForm(form);
   const lab=form.querySelector('[name="meta43_labpoca"]')?.checked||form.querySelector('[name="location_type"]')?.value==='LABPoca';
   const area=form.querySelector('[name="meta43_labpoca_area"]')?.value||'';
-  if(lab&&!area){event.preventDefault();event.stopImmediatePropagation();toast('Selecione a área do LABPoca antes de salvar.','danger');form.querySelector('[name="meta43_labpoca_area"]')?.focus();return}
+  if(lab&&!area){
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const field=form.querySelector('[name="meta43_labpoca_area"]');
+    if(!field||form.dataset.askingArea)return;
+    form.dataset.askingArea='1';
+    const dialog=document.createElement('dialog');
+    dialog.style.cssText='width:min(400px,90vw);border:none;border-radius:14px;padding:20px';
+    dialog.innerHTML='<form method="dialog" class="stack"><label for="m43-area">Qual é a área do LABPoca desta oficina?</label><div class="actions"><button type="button" class="btn">Cancelar</button><button class="btn primary" value="save">Aceitar e salvar</button></div></form>';
+    const choice=field.cloneNode(true);
+    choice.id='m43-area';
+    choice.disabled=false;
+    choice.required=true;
+    dialog.querySelector('label').after(choice);
+    dialog.querySelector('[type="button"]').onclick=()=>dialog.close();
+    dialog.addEventListener('close',()=>{
+      delete form.dataset.askingArea;
+      dialog.remove();
+      if(!form.isConnected||dialog.returnValue!=='save'||!choice.value)return;
+      field.value=choice.value;
+      syncWorkshopMeta(form);
+      form.requestSubmit();
+    },{once:true});
+    document.body.append(dialog);
+    dialog.showModal();
+    return;
+  }
   const pending={id:workshopEditId,name:form.querySelector('[name="name"]')?.value?.trim()||'',category:form.querySelector('[name="category"]')?.value||'',art:Boolean(form.querySelector('[name="meta43_art_cultural"]')?.checked),lab,area,submittedAt:Date.now()};
   const mo=new MutationObserver(()=>{if(!form.isConnected){mo.disconnect();finalizeWorkshopMeta(pending).catch(err=>console.warn('Meta 4.3 · oficina:',err))}});mo.observe(document.body,{subtree:true,childList:true});setTimeout(()=>mo.disconnect(),18000);
 }

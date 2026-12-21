@@ -182,6 +182,10 @@ export async function saveWorkshopMonth(id,row,month,revision,reason){
 
 function workshopPayload(row){
   const out={};
+  if(['estetica','audiovisual'].includes(row.meta43_labpoca_area)){
+    out.is_labpoca=true;
+    out.labpoca_area=row.meta43_labpoca_area;
+  }
   for(const k of ['name','category','workshop_type','schedule_mode','planned_start_date','planned_end_date','location_type','location_other','planning_notes','start_time','end_time','oficineiro_user_id','educator_user_id']){
     if(row[k]!==undefined) out[k]=row[k]===''?null:row[k];
   }

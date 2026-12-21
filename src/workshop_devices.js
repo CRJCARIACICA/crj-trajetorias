@@ -125,6 +125,31 @@ async function open(workshop=null){
 async function decorate(){if(!location.hash.startsWith('#oficinas'))return;try{const c=client();const monthlyRows=await listWorkshops(),labelsByCode=new Map((await catalog()).map(x=>[x.code,x.label]));const q=await c.from('workshop_methodology_devices').select('workshop_id,device_code,methodology_device_catalog(label)');if(q.error)return;const by=new Map();for(const r of q.data||[]){const a=by.get(r.workshop_id)||[];a.push(r.methodology_device_catalog?.label||r.device_code);by.set(r.workshop_id,a)}for(const w of monthlyRows){if(Array.isArray(w.methodology_devices))by.set(w.id,w.methodology_devices.map(d=>labelsByCode.get(d.code||d.device_code)||d.code||d.device_code));}for(const btn of document.querySelectorAll('[data-edit-workshop]')){const id=btn.dataset.editWorkshop,row=btn.closest('tr,.card');if(!row||row.querySelector('[data-wd-tags]'))continue;const labels=by.get(id)||[];if(!labels.length)continue;const d=document.createElement('div');d.dataset.wdTags='1';d.style.marginTop='6px';d.innerHTML=labels.map(x=>`<span class="wd-tag">${esc(x)}</span>`).join('');(row.querySelector('.name,strong,h3')||row).appendChild(d)}}catch{}
 }
 
-document.addEventListener('click',async e=>{const target=e.target.closest?.('[data-action="new-workshop"],[data-edit-workshop]');if(!target)return;let user=null;try{user=await me()}catch{return}if(!WRITERS.has(user?.role))return;e.preventDefault();e.stopImmediatePropagation();if(target.matches('[data-edit-workshop]')){try{const rows=await listWorkshops(),w=rows.find(x=>x.id===target.dataset.editWorkshop);if(w)await open(w)}catch(err){toast(err.message||String(err),'danger')}}else await open(null)},true);
+// Capture before the first await so the original click cannot open a second editor.
+const legacyClicks=new WeakSet();
+let loadingWorkshop=false;
+document.addEventListener('click',async e=>{
+  const target=e.target.closest?.('[data-action="new-workshop"],[data-edit-workshop]');
+  if(!target||legacyClicks.has(target))return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if(loadingWorkshop||document.getElementById('workshop-device-modal'))return;
+  loadingWorkshop=true;
+  try{
+    const user=await me();
+    if(!target.isConnected)return;
+    if(!WRITERS.has(user?.role)){
+      legacyClicks.add(target);
+      try{target.click()}finally{legacyClicks.delete(target)}
+      return;
+    }
+    if(!target.matches('[data-edit-workshop]'))return await open(null);
+    const rows=await listWorkshops();
+    const workshop=rows.find(x=>x.id===target.dataset.editWorkshop);
+    if(!workshop)throw new Error('Oficina não encontrada nesta competência.');
+    if(target.isConnected)await open(workshop);
+  }catch(err){toast(err.message||String(err),'danger')}
+  finally{loadingWorkshop=false}
+},true);
 window.addEventListener('hashchange',()=>setTimeout(()=>{style();decorate();const n=sessionStorage.getItem('crj_workshop_device_notice');if(n){sessionStorage.removeItem('crj_workshop_device_notice');toast(n)}},100));
 style();setTimeout(decorate,800);
