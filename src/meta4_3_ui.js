@@ -1,4 +1,4 @@
-import { apiMode, supabaseClient } from './api.js?v=20261004-2';
+import { apiMode, supabaseClient, workshopReferenceMonth } from './api.js?v=20261004-2';
 import { captureRoute } from './route_lifecycle.js?v=20261020-navigation1';
 
 const TZ='America/Sao_Paulo';
@@ -7,7 +7,7 @@ const INSTALL_FLAG=Symbol.for('crj.meta43Ui');
 const SHOWCASE_NAV_SELECTOR='[data-meta43-showcase-nav],a[href="#mostra-profissoes"]';
 const showcaseNavStates=new WeakMap();
 const SUPPORTED_ART_SOURCES=new Set(['calendar_events','educator_plans','articulation_actions','joint_actions','cfdh_actions']);
-let me=null,observer=null,scheduled=false,workshopEditId=null,lastCalendarRef=null;
+let me=null,observer=null,scheduled=false,lastCalendarRef=null;
 let showcaseView=null;
 const bound=new WeakSet();
 
@@ -47,22 +47,11 @@ function injectStyle(){
   `;document.head.appendChild(s);
 }
 
-function currentWorkshopForm(){return document.querySelector('#workshop-form')}
-async function loadWorkshopFlags(id,form){
-  if(!id||!c()||!form?.isConnected)return;
-  const q=await c().from('workshops').select('id,is_professionalizing,is_art_cultural,is_labpoca,labpoca_area,category,location_type').eq('id',id).maybeSingle();
-  if(q.error||!q.data||!form.isConnected)return;
-  const art=form.querySelector('[name="meta43_art_cultural"]'),lab=form.querySelector('[name="meta43_labpoca"]'),area=form.querySelector('[name="meta43_labpoca_area"]');
-  if(art)art.checked=Boolean(q.data.is_art_cultural)||['arte','cultura'].includes(String(q.data.category||'').toLowerCase());
-  if(lab)lab.checked=Boolean(q.data.is_labpoca)||String(q.data.location_type||'').toLowerCase()==='labpoca';
-  if(area&&!area.value&&q.data.labpoca_area)area.value=q.data.labpoca_area;
-  syncWorkshopMeta(form);
-}
 function syncWorkshopMeta(form){
   const category=form.querySelector('[name="category"]'),location=form.querySelector('[name="location_type"]'),art=form.querySelector('[name="meta43_art_cultural"]'),lab=form.querySelector('[name="meta43_labpoca"]'),areaWrap=form.querySelector('[data-meta43-lab-area]'),area=form.querySelector('[name="meta43_labpoca_area"]'),note=form.querySelector('[data-meta43-auto-note]');
   const cat=String(category?.value||''),loc=String(location?.value||'');
   if(['Arte','Cultura'].includes(cat)&&art)art.checked=true;
-  if(loc==='LABPoca'&&lab)lab.checked=true;
+  if(['LABPoca','LABStudio'].includes(loc)&&lab)lab.checked=true;
   if(areaWrap)areaWrap.hidden=!lab?.checked;
   if(area)area.disabled=!lab?.checked;
   if(note){
@@ -70,33 +59,41 @@ function syncWorkshopMeta(form){
     note.textContent=tags.length?tags.join(' · '):'A oficina continua no Cola Aê. Marque/classifique apenas os vínculos adicionais aplicáveis.';
   }
 }
-function bindWorkshopForm(form){
+export function bindWorkshopForm(form,workshop){
   if(!form||bound.has(form))return;
   const submit=form.querySelector('button[type="submit"],button:not([type]),input[type="submit"]');if(!submit)return;bound.add(form);
   const box=document.createElement('div');box.className='m43-box';box.innerHTML=`<h4>Classificações adicionais · Meta 4.3</h4><p>Uma única oficina pode continuar no Cola Aê e, ao mesmo tempo, alimentar o Núcleo de Economia Criativa. Categoria <b>Profissionalizante</b> ou vínculo ao <b>LABPoca</b> classifica automaticamente a oficina também como <b>Tô no Topo</b>.</p><label class="m43-check"><input type="checkbox" name="meta43_art_cultural"><span><b>Oficina de arte ou cultura / finalidade artístico-cultural</b><small>Cria vínculo com o indicador “Atividades e eventos artístico-culturais”.</small></span></label><label class="m43-check"><input type="checkbox" name="meta43_labpoca"><span><b>Oficina vinculada ao LABPoca</b><small>Além de Tô no Topo, a execução de ao menos uma oficina vinculada comprova o funcionamento mensal do LABPoca.</small></span></label><div class="m43-field" data-meta43-lab-area hidden><label>Área do LABPoca</label><select name="meta43_labpoca_area"><option value="">Selecione</option><option value="estetica">Estética (LABPOCA)</option><option value="audiovisual">Audiovisual (LABSTUDIO)</option></select></div><div class="m43-status" data-meta43-auto-note></div>`;
   submit.insertAdjacentElement('beforebegin',box);
   for(const el of [form.querySelector('[name="category"]'),form.querySelector('[name="location_type"]'),box.querySelector('[name="meta43_art_cultural"]'),box.querySelector('[name="meta43_labpoca"]')])el?.addEventListener('change',()=>syncWorkshopMeta(form));
-  syncWorkshopMeta(form);loadWorkshopFlags(workshopEditId,form).catch(()=>{});
+
+  // The row comes from list_workshops_for_month, including inherited settings.
+  box.querySelector('[name="meta43_art_cultural"]').checked=!!workshop?.is_art_cultural;
+  box.querySelector('[name="meta43_labpoca"]').checked=String(workshop?.is_labpoca)==='true';
+  box.querySelector('[name="meta43_labpoca_area"]').value=workshop?.labpoca_area||'';
+  syncWorkshopMeta(form);
+  form.addEventListener('submit',captureWorkshopSubmit,true);
 }
-async function finalizeWorkshopMeta(pending){
-  if(!c()||!pending)return;
-  let row=null;
-  if(pending.id){
-    const q=await c().from('workshops').select('id,name,created_at,updated_at').eq('id',pending.id).maybeSingle();if(q.error)throw q.error;row=q.data;
-    if(row&&row.updated_at&&new Date(row.updated_at).getTime()<pending.submittedAt-2500)return;
-  }else{
-    const q=await c().from('workshops').select('id,name,created_at,updated_at').eq('name',pending.name).order('created_at',{ascending:false}).limit(1);if(q.error)throw q.error;row=q.data?.[0]||null;
-    if(!row||new Date(row.created_at||0).getTime()<pending.submittedAt-5000)return;
+export async function finalizeWorkshopMeta(saved,p){
+  const client=c();
+  if(!client)return;
+  const patch={is_professionalizing:p.category==='Profissionalizante',is_art_cultural:p.art};
+  if(Object.keys(patch).some(k=>Boolean(saved[k])!==patch[k])){
+    const result=await client.from('workshops').update({...patch,updated_at:new Date().toISOString()}).eq('id',saved.id);
+    if(result.error)throw result.error;
   }
-  if(!row)return;
-  const patch={is_professionalizing:pending.category==='Profissionalizante',is_art_cultural:pending.art,is_labpoca:pending.lab,labpoca_area:pending.lab?pending.area:null,updated_at:new Date().toISOString()};
-  const q=await c().from('workshops').update(patch).eq('id',row.id);if(q.error)throw q.error;
+  // Some versions of save_workshop_month omit LAB fields from their allowlist.
+  const linked=String(saved.is_labpoca)==='true';
+  if(linked===p.lab && (!linked||saved.labpoca_area===p.area))return;
+  const result=await client.rpc('labpoca_set_workshop_classification',{
+    p_workshop_id:saved.id,p_month:workshopReferenceMonth(saved.reference_month||p.month),p_area:p.area
+  });
+  if(result.error)throw result.error;
 }
 function captureWorkshopSubmit(event){
-  const form=event.target;if(!(form instanceof HTMLFormElement)||form.id!=='workshop-form')return;
-  bindWorkshopForm(form);
-  const lab=form.querySelector('[name="meta43_labpoca"]')?.checked||form.querySelector('[name="location_type"]')?.value==='LABPoca';
-  const area=form.querySelector('[name="meta43_labpoca_area"]')?.value||'';
+  const form=event.currentTarget;
+  syncWorkshopMeta(form);
+  const lab=form.querySelector('[name="meta43_labpoca"]').checked;
+  const area=form.querySelector('[name="meta43_labpoca_area"]').value;
   if(lab&&!area){
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -124,8 +121,7 @@ function captureWorkshopSubmit(event){
     dialog.showModal();
     return;
   }
-  const pending={id:workshopEditId,name:form.querySelector('[name="name"]')?.value?.trim()||'',category:form.querySelector('[name="category"]')?.value||'',art:Boolean(form.querySelector('[name="meta43_art_cultural"]')?.checked),lab,area,submittedAt:Date.now()};
-  const mo=new MutationObserver(()=>{if(!form.isConnected){mo.disconnect();finalizeWorkshopMeta(pending).catch(err=>console.warn('Meta 4.3 · oficina:',err))}});mo.observe(document.body,{subtree:true,childList:true});setTimeout(()=>mo.disconnect(),18000);
+  form.workshopMeta={lab,area:lab?area:null,art:form.querySelector('[name="meta43_art_cultural"]').checked};
 }
 
 function bindBookingForm(form){
@@ -220,7 +216,7 @@ async function renderShowcase({force=false}={}){
 }
 
 function scan(){
-  injectStyle();bindWorkshopForm(currentWorkshopForm());bindBookingForm(document.querySelector('#ac-booking-form'));
+  injectStyle();bindBookingForm(document.querySelector('#ac-booking-form'));
   if(route()==='cfdh')bindCfdhLinks().catch(()=>{});
   if(route()==='calendario-geral')injectCalendarArtToggle().catch(()=>{});
   Promise.resolve(ensureShowcaseNav()).catch(()=>{});
@@ -231,11 +227,9 @@ function schedule(){if(scheduled)return;scheduled=true;queueMicrotask(()=>{sched
 function boot(){
 if(window[INSTALL_FLAG])return;window[INSTALL_FLAG]=true;
 document.addEventListener('click',e=>{
-  const edit=e.target.closest?.('[data-edit-workshop]');if(edit)workshopEditId=edit.dataset.editWorkshop||null;
-  if(e.target.closest?.('[data-action="new-workshop"]'))workshopEditId=null;
   captureCalendarReference(e);schedule();
 },true);
-document.addEventListener('submit',captureWorkshopSubmit,true);
+
 document.addEventListener('submit',captureBookingSubmit,true);
 window.addEventListener('hashchange',()=>{lastCalendarRef=null;schedule()});
 window.addEventListener('crj:route-rendered',schedule);
