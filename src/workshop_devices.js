@@ -11,6 +11,7 @@ const time=v=>String(v||'').slice(0,5);
 function client(){if(apiMode()!=='live')throw new Error('Banco ainda não conectado.');return supabaseClient()}
 function toast(msg,type='success'){const old=document.querySelector('.wd-toast');old?.remove();const d=document.createElement('div');d.className='wd-toast';d.textContent=msg;d.dataset.type=type;document.body.appendChild(d);setTimeout(()=>d.remove(),3400)}
 function style(){if(document.querySelector('#workshop-devices-style'))return;const s=document.createElement('style');s.id='workshop-devices-style';s.textContent=`
+.wd-confirm{width:min(440px,92vw);border:0;border-radius:16px;padding:22px;color:inherit}.wd-confirm::backdrop{background:rgba(7,18,22,.65)}.wd-confirm .wd-actions{padding:12px 0 0;flex-wrap:wrap}.wd-confirm h3,.wd-confirm p{margin:0}
 .wd-modal-bg{position:fixed;inset:0;z-index:2147482500;background:rgba(7,18,22,.68);display:grid;place-items:center;padding:16px}.wd-modal{width:min(880px,97vw);max-height:94vh;overflow:auto;background:#fff;border-radius:18px;box-shadow:0 24px 70px rgba(0,0,0,.28)}.wd-head,.wd-body,.wd-actions{padding:18px}.wd-head{display:flex;justify-content:space-between;gap:14px;align-items:flex-start;border-bottom:1px solid #e4ebe8}.wd-head h3{margin:0}.wd-actions{display:flex;justify-content:flex-end;gap:9px;border-top:1px solid #e4ebe8;position:sticky;bottom:0;background:#fff}.wd-device-box{border:1px solid #dce7e2;border-radius:15px;padding:14px;background:#f9fcfb}.wd-device-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:10px}.wd-device{display:flex;gap:9px;border:1px solid #dce5e1;border-radius:12px;padding:11px;background:#fff;align-items:flex-start}.wd-device input{margin-top:3px}.wd-device strong{display:block}.wd-device small{display:block;color:#64736e;margin-top:2px}.wd-method{margin-top:12px;display:grid;gap:7px}.wd-method-row{border-left:3px solid #8db9aa;background:#fff;padding:8px 10px;border-radius:8px;font-size:12px}.wd-method-row.count{border-left-color:#0b6b58}.wd-method-row b{display:block;font-size:12px}.wd-other{margin-top:10px}.wd-disabled{opacity:.55;pointer-events:none}.wd-toast{position:fixed;right:20px;bottom:20px;z-index:2147483000;background:#163f36;color:white;padding:12px 15px;border-radius:12px;box-shadow:0 14px 40px rgba(0,0,0,.25);max-width:390px}.wd-toast[data-type="danger"]{background:#8b2735}.wd-tag{display:inline-flex;border:1px solid #cfe2da;background:#eef7f3;color:#245e50;border-radius:999px;padding:3px 7px;font-size:11px;margin:3px 3px 0 0}@media(max-width:700px){.wd-device-grid{grid-template-columns:1fr}.wd-actions{flex-wrap:wrap}.wd-actions .btn{flex:1}}
 `;document.head.appendChild(s)}
 
@@ -36,6 +37,46 @@ function methodologyHtml(form,catalogRows){const type=form.querySelector('[name=
 }
 function close(){document.querySelector('#workshop-device-modal')?.remove()}
 
+function confirmMonth(workshop, month, locationType){
+  const dialog=document.createElement('dialog');
+  dialog.className='wd-confirm';
+  dialog.setAttribute('aria-labelledby','wd-confirm-title');
+  dialog.innerHTML=`<form method="dialog" class="stack">
+    <h3 id="wd-confirm-title">Salvar a competência de ${esc(month)}?</h3>
+    <div class="field">
+      <label for="wd-area">Qual é a área do LABPoca desta oficina?</label>
+      <select class="input" id="wd-area" required autofocus>
+        <option value="" disabled>Escolha uma opção</option>
+        <option value="estetica">Estética (LABPoca)</option>
+        <option value="audiovisual">Audiovisual (LABStudio)</option>
+        <option value="none">Sem vínculo com os LABs</option>
+      </select>
+      <small>O local da oficina pode ser diferente da área de atuação.</small>
+    </div>
+    <p>O calendário e o planejamento serão atualizados com registro no histórico. Aulas realizadas e outros meses serão preservados.</p>
+    <div class="wd-actions">
+      <button class="btn" type="button">Cancelar</button>
+      <button class="btn primary" type="submit" value="save">Aceitar e salvar</button>
+    </div>
+  </form>`;
+  const area=dialog.querySelector('select');
+  const linked=String(workshop?.is_labpoca)==='true';
+  const known=['estetica','audiovisual'].includes(workshop?.labpoca_area);
+  if(linked)area.querySelector('[value="none"]').remove();
+  area.value=linked && known ? workshop.labpoca_area :
+    linked || ['LABPoca','LABStudio'].includes(locationType) ? '' : 'none';
+  dialog.querySelector('[type="button"]').onclick=()=>dialog.close();
+  document.body.append(dialog);
+  return new Promise(resolve=>{
+    dialog.addEventListener('close',()=>{
+      dialog.remove();
+      resolve(dialog.returnValue==='save' && area.value ?
+        {is_labpoca:area.value!=='none',labpoca_area:area.value==='none'?null:area.value} : null);
+    },{once:true});
+    dialog.showModal();
+  });
+}
+
 async function open(workshop=null){
   if(opening)return;opening=true;try{
     const user=await me();if(!WRITERS.has(user?.role))return;
@@ -54,7 +95,7 @@ async function open(workshop=null){
       <div class="field" data-wd-dates><label>Datas de execução nesta competência (calendário flexível)</label><textarea class="input" name="execution_dates" placeholder="AAAA-MM-DD, AAAA-MM-DD">${esc(executionDates.join(', '))}</textarea><small>Separe as datas por vírgula. Use somente datas do mês ${esc(reference.slice(0,7))}. Datas flexíveis são escolhidas em cada mês.</small></div>
       <div class="form-grid"><div class="field"><label>Início do calendário</label><input class="input" type="date" name="planned_start_date" value="${esc(workshop?.planned_start_date||'')}"></div><div class="field"><label>Término previsto</label><input class="input" type="date" name="planned_end_date" value="${esc(workshop?.planned_end_date||'')}"><small>Obrigatório nas oficinas temporárias.</small></div></div>
       <div class="form-grid"><div class="field"><label>Horário padrão · início</label><input class="input" type="time" name="start_time" value="${esc(time(workshop?.start_time))}"></div><div class="field"><label>Horário padrão · fim</label><input class="input" type="time" name="end_time" value="${esc(time(workshop?.end_time))}"></div></div>
-      <div class="form-grid"><div class="field"><label>Local de realização</label><select name="location_type"><option value="">Selecione</option>${['LABPoca','Sala de computadores','Sala de dança','Trampo Coletivo','Externa','Outro'].map(x=>`<option ${workshop?.location_type===x?'selected':''}>${x}</option>`).join('')}</select><small>O local físico não classifica automaticamente o dispositivo metodológico.</small></div><div class="field"><label>Local externo / outro</label><input class="input" name="location_other" value="${esc(workshop?.location_other||'')}"></div></div>
+      <div class="form-grid"><div class="field"><label>Local de realização</label><select name="location_type"><option value="">Selecione</option>${['LABPoca','LABStudio','Sala de computadores','Sala de dança','Trampo Coletivo','Externa','Outro'].map(x=>`<option value="${x}" ${workshop?.location_type===x?'selected':''}>${x}</option>`).join('')}</select><small>O local físico não classifica automaticamente o dispositivo metodológico.</small></div><div class="field"><label>Local externo / outro</label><input class="input" name="location_other" value="${esc(workshop?.location_other||'')}"></div></div>
       <div class="wd-device-box" data-wd-device-box><div><b>Essa oficina está ligada a qual dispositivo?</b><br><small>Marque uma ou mais opções. O vínculo pode ser alterado depois.</small></div><div class="wd-device-grid">${cat.map(c=>`<label class="wd-device"><input type="checkbox" name="methodology_devices" value="${esc(c.code)}" ${selected.has(c.code)?'checked':''}><span><strong>${esc(c.label)}</strong><small>${esc(c.description||'')}</small></span></label>`).join('')}</div><div class="field wd-other" data-wd-other style="display:${selected.has('outro')?'block':'none'}"><label>Qual outro dispositivo?</label><input class="input" name="device_other_description" value="${esc(selected.get('outro')?.other_description||'')}" placeholder="Descreva o dispositivo"></div><div data-wd-methodology style="margin-top:12px"></div></div>
       <div class="form-grid"><div class="field"><label>Oficineiro(a)</label><select name="oficineiro_user_id"><option value="">Ainda não definido</option>${instructors.map(x=>`<option value="${x.id}" ${x.id===workshop?.oficineiro_user_id?'selected':''}>${esc(x.display_name)}</option>`).join('')}</select></div><div class="field"><label>Educador(a) de referência</label><select name="educator_user_id"><option value="">Ainda não definido</option>${educators.map(x=>`<option value="${x.id}" ${x.id===workshop?.educator_user_id?'selected':''}>${esc(x.display_name)}</option>`).join('')}</select></div></div>
       <div class="field"><label>Motivo da alteração nesta competência</label><input class="input" name="change_reason" required placeholder="Ex.: novo horário em novembro"></div><div class="field"><label>Observações de planejamento</label><textarea name="planning_notes">${esc(workshop?.planning_notes||'')}</textarea></div><div class="field"><label>Participação neste mês</label><select name="active"><option value="true">Incluída neste mês</option><option value="false">Retirada deste mês</option></select></div>
@@ -68,14 +109,16 @@ async function open(workshop=null){
     form.addEventListener('submit',async e=>{e.preventDefault();const p=formObject(form),weekdays=[...form.querySelectorAll('[name="fixed_weekdays"]:checked')].map(x=>x.value);p.fixed_weekdays=weekdays;
       if(!p.planned_start_date){toast('Informe a data de início do calendário.','danger');return}if(!p.start_time||!p.end_time){toast('Informe o horário padrão de início e fim.','danger');return}if(p.end_time<=p.start_time){toast('O horário final deve ser posterior ao horário inicial.','danger');return}if(!p.location_type){toast('Defina o local de realização da oficina.','danger');return}if(['Externa','Outro'].includes(p.location_type)&&!String(p.location_other||'').trim()){toast('Descreva o local externo ou outro local.','danger');return}if(p.workshop_type==='temporaria'&&!p.planned_end_date){toast('Informe a data prevista de término da oficina temporária.','danger');return}if(p.schedule_mode==='semanal_fixa'&&!weekdays.length){toast('Selecione ao menos um dia fixo da semana.','danger');return}
       const devices=deviceSelection(form);if(devices.some(x=>x.code==='outro'&&!x.other_description)){toast('Descreva qual é o outro dispositivo.','danger');return}if(p.workshop_type==='pontual'){p.planned_end_date=p.planned_start_date;p.schedule_mode='calendario_flexivel';p.fixed_weekdays=[]}
-      const saveBtn=form.querySelector('button[type="submit"]');saveBtn.disabled=true;saveBtn.textContent='Salvando...';try{
+      const saveBtn=form.querySelector('button[type="submit"]');if(saveBtn.disabled)return;const saveLabel=saveBtn.textContent;saveBtn.disabled=true;saveBtn.textContent='Salvando...';try{
         const dates=String(p.execution_dates||'').split(/[,;\s]+/).map(x=>x.trim()).filter(Boolean);if(p.schedule_mode==='calendario_flexivel'&&p.workshop_type!=='pontual'&&dates.some(d=>!/^\d{4}-\d{2}-\d{2}$/.test(d)||!d.startsWith(reference.slice(0,7))))throw new Error('Informe datas válidas da competência selecionada.');
         const monthly={...p,methodology_devices:devices,...(p.schedule_mode==='calendario_flexivel'&&p.workshop_type!=='pontual'?{execution_dates:[...new Set(dates)]}:{execution_dates:undefined})},reason=p.change_reason;
-        if(!confirm(`Salvar somente ${reference.slice(0,7)}? Os vínculos de calendário e planejamento serão atualizados e a alteração ficará registrada. Aulas realizadas e outros meses serão preservados.`)){saveBtn.disabled=false;saveBtn.textContent='Salvar';return;}
+        const classification=await confirmMonth(workshop,reference.slice(0,7),p.location_type);
+        if(!classification||!form.isConnected)return;
+        Object.assign(monthly,classification);
         let id=workshop?.id;
         await saveWorkshopMonth(id||null,monthly,reference,workshop?.monthly_revision||0,reason);
         close();sessionStorage.setItem('crj_workshop_device_notice','Competência salva. Calendário, planejamento e vínculos sincronizados com histórico da alteração.');location.hash='#oficinas?view=oficinas&month='+reference.slice(0,7)+'&_wd='+Date.now()
-      }catch(err){saveBtn.disabled=false;saveBtn.textContent=workshop?'Salvar alterações':'Criar oficina';toast(err.message||String(err),'danger')}})
+      }catch(err){toast(err.message||String(err),'danger')}finally{saveBtn.disabled=false;saveBtn.textContent=saveLabel}})
   }finally{opening=false}
 }
 

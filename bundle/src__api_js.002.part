@@ -175,7 +175,9 @@ export async function listWorkshops(month=null){
   const {data,error}=await supabase.rpc('list_workshops_for_month',{p_month:workshopReferenceMonth(month)});if(error)throw error;return data||[];
 }
 export async function saveWorkshopMonth(id,row,month,revision,reason){
- const {data,error}=await supabase.rpc('save_workshop_month',{p_id:id,p_month:workshopReferenceMonth(month),p_configuration:{...workshopPayload(row),methodology_devices:row.methodology_devices||[],...(row.execution_dates?{execution_dates:row.execution_dates}:{})},p_revision:Number(revision||0),p_reason:reason});if(error)throw error;return data;
+ const {data,error}=await supabase.rpc('save_workshop_month',{p_id:id,p_month:workshopReferenceMonth(month),p_configuration:{...workshopPayload(row),
+   ...(typeof row.is_labpoca==='boolean'?{is_labpoca:row.is_labpoca,labpoca_area:row.is_labpoca?row.labpoca_area:null}:{}),
+   methodology_devices:row.methodology_devices||[],...(row.execution_dates?{execution_dates:row.execution_dates}:{})},p_revision:Number(revision||0),p_reason:reason});if(error)throw error;return data;
 }
 
 function workshopPayload(row){

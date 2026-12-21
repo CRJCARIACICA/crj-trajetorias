@@ -104,7 +104,8 @@ function featureSet(route){
 
 function moduleUrl(name){
   const retry=moduleAttempts.get(name)||0;
-  return `./${name}.js?v=${VERSION}${retry?'&retry='+retry:''}`;
+  const version=name==='workshop_devices'?'20261221-lab-area':VERSION;
+  return `./${name}.js?v=${version}${retry?'&retry='+retry:''}`;
 }
 
 function loadModule(name){
