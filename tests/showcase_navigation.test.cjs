@@ -6,7 +6,7 @@ const assert=require('node:assert/strict');
 const {parseHTML}=require('linkedom');
 const root=path.resolve(__dirname,'..');
 const read=file=>fs.readFileSync(path.join(root,file),'utf8');
-const source=read('src/meta4_3_ui.js').replace(/^import .*;\r?\n/gm,'');
+const source=read('src/meta4_3_ui.js').replace(/^export (?=(?:async )?function )/gm,'').replace(/^import .*;\r?\n/gm,'');
 const deferred=()=>{let resolve;const promise=new Promise(r=>{resolve=r});return {promise,resolve}};
 const settle=async()=>{for(let i=0;i<24;i++)await Promise.resolve()};
 const navHtml='<aside class="sidebar"><nav class="nav"><a href="#calendario-geral" data-general-calendar-link>Calendário Geral</a><div class="sep"></div></nav></aside>';
@@ -126,7 +126,7 @@ test('carregar o módulo por outra URL não instala outro observador',async()=>{
   s.install();await s.flush();assert.equal(s.observers.length,count);assert.equal(s.links().length,1);
 });
 
-test('os dois caminhos de importação usam a mesma versão da Meta 4.3',()=>{
+test('os três caminhos de importação usam a mesma versão da Meta 4.3',()=>{
   const guard=read('src/initial_form_numeric_guard.js'),loader=read('src/feature_loader.js');
   const version=guard.match(/meta4_3_ui\.js\?v=([^'"]+)/)[1];
   const context=vm.createContext({window:{addEventListener(){},requestIdleCallback(){}},document:{addEventListener(){},querySelector:()=>null},
@@ -134,5 +134,6 @@ test('os dois caminhos de importação usam a mesma versão da Meta 4.3',()=>{
     routeName:()=> 'dashboard',getSession:async()=>null});
   const code=loader.replace(/^import .*;\r?\n/gm,'').replaceAll('import.meta.url',"'https://example.test/src/feature_loader.js'");
   vm.runInContext(code,context);
+  assert.ok(read('bundle/src__app_js.004.part').includes("import('./meta4_3_ui.js?v="+version+"')"));
   assert.equal(vm.runInContext("moduleUrl('meta4_3_ui')",context),'./meta4_3_ui.js?v='+version);
 });
